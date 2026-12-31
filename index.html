@@ -1,0 +1,1861 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>호그와트 3D 대결장</title>
+<style>
+  :root {
+    --gold: #f0c96d;
+    --bg: #080c18;
+    --panel: rgba(12, 16, 28, 0.88);
+    --border: rgba(240, 201, 109, 0.36);
+    --text: #f7f2e8;
+    --muted: #b8bdd0;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+    touch-action: none;
+  }
+  body { background: #050811; }
+  #game-stage {
+    position: fixed;
+    left: 50%; top: 50%;
+    width: 960px; height: 540px;
+    overflow: hidden;
+    transform: translate(-50%, -50%) scale(1);
+    transform-origin: center center;
+    background: #0a0f1f;
+    box-shadow: 0 0 40px rgba(0,0,0,0.85);
+  }
+  #mode-screen {
+    background: radial-gradient(circle at 50% 35%, rgba(28,39,72,0.72), rgba(7,10,20,0.92));
+    justify-content: space-between;
+    padding: 18px 26px 22px;
+    pointer-events: auto;
+  }
+  .mode-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .net-badge {
+    font-size: 12px; font-weight: 800; padding: 6px 12px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2);
+  }
+  .net-badge.online { color: #7ef7b2; border-color: rgba(126,247,178,0.45); }
+  .net-badge.offline { color: #ffd479; border-color: rgba(255,212,121,0.45); }
+  .acct-btn {
+    min-height: 38px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid rgba(240,201,109,0.5); background: rgba(20,27,48,0.9);
+    color: var(--text); font-size: 12.5px; font-weight: 800; cursor: pointer;
+  }
+  .mode-center { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .mode-hero { font-family: 'Hahmlet', Georgia, serif; font-size: 38px; color: var(--gold); margin: 0; text-shadow: 0 4px 20px rgba(240,201,109,0.35); }
+  .mode-sub { font-size: 13.5px; color: #c7d1e8; margin: -8px 0 0; }
+  .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; width: 640px; }
+  .mode-card {
+    background: rgba(14,20,38,0.88);
+    border: 2px solid rgba(255,255,255,0.18);
+    border-radius: 18px;
+    padding: 24px 20px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--text);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    transition: transform 0.12s, border-color 0.12s;
+  }
+  .mode-card:active { transform: scale(0.96); }
+  .mode-card.single { border-color: rgba(114,196,255,0.55); }
+  .mode-card.multi { border-color: rgba(240,201,109,0.65); }
+  .mode-card-ico { font-size: 42px; }
+  .mode-card-title { font-family: 'Hahmlet', Georgia, serif; font-size: 24px; font-weight: 800; }
+  .mode-card-desc { font-size: 12px; color: #b9c5df; line-height: 1.45; }
+  .mode-foot { text-align: center; font-size: 11.5px; color: #9ea9c4; }
+  .modal-bg {
+    position: absolute; inset: 0; z-index: 60;
+    background: rgba(4,7,16,0.82);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: auto;
+  }
+  .modal-card {
+    width: 400px; max-width: 92%;
+    background: #10172b; border: 1.5px solid rgba(240,201,109,0.45);
+    border-radius: 16px; padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 11px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.7);
+  }
+  .modal-title { font-family: 'Hahmlet', Georgia, serif; font-size: 21px; color: var(--gold); margin: 0; text-align: center; }
+  .modal-msg { font-size: 13px; color: #d8dfef; line-height: 1.5; text-align: center; margin: 0; }
+  .modal-input {
+    width: 100%; height: 42px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.06);
+    color: var(--text); padding: 0 12px; font-size: 14px; outline: none;
+  }
+  .modal-err { font-size: 12px; color: #ff7c7c; text-align: center; min-height: 16px; }
+  .modal-row { display: flex; gap: 8px; }
+  .modal-row > button { flex: 1; }
+  .auth-tabs { display: flex; gap: 6px; }
+  .auth-tab {
+    flex: 1; height: 34px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.05); color: #bac6df; font-weight: 700; cursor: pointer;
+  }
+  .auth-tab.active { background: rgba(240,201,109,0.2); border-color: var(--gold); color: var(--gold); }
+  #multi-lobby {
+    background: radial-gradient(circle at 50% 35%, rgba(28,39,72,0.78), rgba(7,10,20,0.94));
+    justify-content: center; align-items: center; gap: 14px; pointer-events: auto;
+  }
+  .lobby-card {
+    width: 520px; background: rgba(14,20,38,0.92);
+    border: 1.5px solid rgba(240,201,109,0.45); border-radius: 18px;
+    padding: 20px 24px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .lobby-code-big {
+    text-align: center; font-size: 32px; font-weight: 900; letter-spacing: 6px;
+    color: var(--gold); background: rgba(240,201,109,0.1);
+    border: 1.5px dashed rgba(240,201,109,0.5); border-radius: 12px; padding: 10px;
+  }
+  .random-opp-banner {
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(114,196,255,0.35);
+    border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 700;
+    color: #9dd4ff; text-align: center;
+  }
+  .multi-timer-pill {
+    background: rgba(255,100,100,0.2); border: 1.5px solid rgba(255,100,100,0.7);
+    color: #ffd5d5; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 900;
+  }
+  #vs-screen {
+    background: radial-gradient(circle at 50% 50%, rgba(45,25,65,0.92), rgba(5,8,16,0.96));
+    justify-content: center; align-items: center; gap: 18px; pointer-events: auto;
+  }
+  .vs-wrap {
+    width: 820px; display: grid; grid-template-columns: 1fr 120px 1fr; align-items: center; gap: 12px;
+  }
+  .vs-card {
+    background: rgba(16,24,44,0.92); border-radius: 18px; padding: 26px 20px;
+    text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    border: 2px solid rgba(255,255,255,0.2);
+  }
+  .vs-card.left { border-color: #63b3ff; box-shadow: 0 0 28px rgba(99,179,255,0.28); }
+  .vs-card.right { border-color: #ff7070; box-shadow: 0 0 28px rgba(255,112,112,0.28); }
+  .vs-player { font-size: 14px; font-weight: 900; color: var(--gold); }
+  .vs-icon { font-size: 58px; line-height: 1; }
+  .vs-char { font-family: 'Hahmlet', Georgia, serif; font-size: 26px; font-weight: 800; }
+  .vs-house { font-size: 12.5px; color: #b9c6e2; }
+  .vs-badge {
+    font-family: 'Hahmlet', Georgia, serif; font-size: 52px; font-weight: 900;
+    color: var(--gold); text-align: center; text-shadow: 0 0 24px rgba(240,201,109,0.75);
+  }
+  .vs-sub { font-size: 13px; color: #c7d4ee; }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  .hidden { display: none !important; }
+  .screen { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; pointer-events: none; }
+  #rotate-overlay { display: none !important; }
+  .rot-icon { font-size: 56px; animation: rotSwing 2s ease-in-out infinite; }
+  @keyframes rotSwing {
+    0%,100% { transform: rotate(0deg); }
+    50% { transform: rotate(-90deg); }
+  }
+  .rot-title { font-family: 'Hahmlet', Georgia, serif; font-size: 22px; color: var(--gold); margin: 0; }
+  .rot-sub { font-size: 13px; color: #d7dce9; margin: 0; line-height: 1.5; }
+  .rot-btn {
+    min-height: 44px; padding: 0 20px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.08);
+    color: var(--text); font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+
+  /* Top right utilities */
+  .top-tools {
+    position: absolute;
+    top: calc(6px + var(--safe-top));
+    right: calc(8px + var(--safe-right));
+    z-index: 30; display: flex; gap: 6px;
+  }
+  .tool-btn {
+    min-width: 38px; height: 38px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(12, 16, 28, 0.86);
+    color: var(--text); font-size: 15px; font-weight: 800; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; backdrop-filter: blur(8px);
+  }
+  .tool-btn:active { transform: scale(0.93); }
+
+  /* Landscape Split Select Screen */
+  #select-screen {
+    pointer-events: auto;
+    padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(12px + var(--safe-left));
+    background: linear-gradient(135deg, rgba(6, 9, 18, 0.84) 0%, rgba(6, 9, 18, 0.56) 50%, rgba(6, 9, 18, 0.88) 100%);
+    gap: 8px;
+  }
+  .sel-topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding-right: 46px; flex-wrap: nowrap;
+  }
+  .hero-title {
+    margin: 0; font-family: 'Hahmlet', Georgia, serif;
+    font-size: clamp(18px, 3vw, 24px); color: var(--gold); white-space: nowrap;
+    text-shadow: 0 2px 12px rgba(240, 201, 109, 0.45), 0 2px 6px #000;
+  }
+  .stats-pill {
+    display: inline-flex; gap: 10px; padding: 4px 12px;
+    border-radius: 999px; background: rgba(12, 16, 28, 0.82);
+    border: 1px solid rgba(240, 201, 109, 0.3);
+    font-size: 11px; color: var(--gold); white-space: nowrap;
+  }
+
+  .sel-split {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 10px;
+  }
+  .sel-left {
+    display: flex; flex-direction: column; gap: 6px; min-height: 0;
+  }
+  .pick-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .pick-tab {
+    min-height: 36px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.18); background: rgba(12, 16, 28, 0.82);
+    color: var(--muted); font-size: 12px; font-weight: 800; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px;
+  }
+  .pick-tab.active { border-color: var(--gold); background: rgba(48, 36, 14, 0.94); color: var(--gold); }
+
+  .char-grid {
+    flex: 1; min-height: 0; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    padding-right: 2px;
+  }
+  .char-card {
+    background: var(--panel); border: 1.5px solid rgba(255,255,255,0.14);
+    border-radius: 10px; padding: 6px 4px; text-align: center; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 62px; position: relative;
+  }
+  .char-card:active { transform: scale(0.95); }
+  .char-card.locked { opacity: 0.56; border-style: dashed; }
+  .char-card.sel-p { border-color: #62b6ff; background: rgba(20, 40, 74, 0.94); }
+  .char-card.sel-e { border-color: #ff6b6b; background: rgba(74, 22, 28, 0.94); }
+  .char-card.sel-both { border-color: var(--gold); background: rgba(64, 44, 18, 0.94); }
+  .char-swatch {
+    width: 22px; height: 22px; border-radius: 50%;
+    border: 1.5px solid rgba(255,255,255,0.65);
+    display: flex; align-items: center; justify-content: center; font-size: 12px;
+  }
+  .char-name { font-size: 10.5px; font-weight: 800; color: var(--text); line-height: 1.1; }
+  .char-sub { font-size: 9px; color: var(--muted); }
+  .lock-badge {
+    position: absolute; top: 3px; right: 4px;
+    font-size: 9px; font-weight: 800; color: #ffcf6e;
+  }
+
+  .diff-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .diff-btn {
+    min-height: 36px; border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(12, 16, 28, 0.84);
+    color: var(--muted); font-size: 11px; font-weight: 800; cursor: pointer;
+  }
+  .diff-btn.active { border-color: var(--gold); color: var(--gold); background: rgba(48, 36, 14, 0.94); }
+  .diff-btn[data-diff="hell"] { border-color: rgba(255, 72, 72, 0.55); color: #ff8080; }
+  .diff-btn[data-diff="hell"].active {
+    border-color: #ff4747;
+    background: linear-gradient(180deg, rgba(130, 18, 24, 0.96), rgba(70, 8, 12, 0.96));
+    color: #ffe0e0;
+  }
+
+  /* Right Character Info Panel */
+  .sel-right {
+    display: flex; flex-direction: column; gap: 6px; min-height: 0;
+  }
+  .info-panel {
+    flex: 1; min-height: 0; overflow-y: auto;
+    background: var(--panel); border: 1.5px solid var(--border);
+    border-radius: 13px; padding: 9px 11px;
+    display: flex; flex-direction: column; gap: 6px;
+    backdrop-filter: blur(8px);
+  }
+  .info-head {
+    display: flex; align-items: center; gap: 8px;
+  }
+  .info-icon {
+    width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+    border: 2px solid rgba(255,255,255,0.7);
+    display: flex; align-items: center; justify-content: center; font-size: 18px;
+  }
+  .info-name { font-size: 15px; font-weight: 900; color: var(--gold); line-height: 1.1; }
+  .info-meta { font-size: 10px; color: #d7dce9; margin-top: 2px; }
+  .unlock-chip {
+    margin-left: auto; font-size: 10px; font-weight: 800; padding: 3px 8px;
+    border-radius: 999px; background: rgba(255, 207, 110, 0.16); color: #ffd475;
+    border: 1px solid rgba(255, 207, 110, 0.45); white-space: nowrap;
+  }
+  .unlock-chip.locked {
+    background: rgba(255, 80, 80, 0.18); color: #ff9c9c; border-color: rgba(255, 80, 80, 0.5);
+  }
+  .stat-mini-row {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 10.5px;
+    background: rgba(255,255,255,0.05); border-radius: 8px; padding: 5px 8px;
+  }
+  .trait-box { font-size: 11px; color: #f1e9d2; line-height: 1.35; }
+  .pro-line { font-size: 10.5px; color: #7dffaa; line-height: 1.3; }
+  .con-line { font-size: 10.5px; color: #ff9898; line-height: 1.3; }
+  .lore-spells { display: flex; flex-wrap: wrap; gap: 4px; }
+  .spell-tag {
+    font-size: 10px; padding: 4px 8px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.22);
+    color: var(--text); cursor: pointer; font-weight: 700;
+  }
+  .spell-tag:active { transform: scale(0.94); }
+  .spell-tag.active { background: rgba(255,255,255,0.2); box-shadow: 0 0 8px rgba(255,255,255,0.28); }
+  .spell-detail-box {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 9px;
+    padding: 6px 9px;
+    font-size: 10.5px;
+    line-height: 1.38;
+    color: #f3efe6;
+  }
+  .spell-detail-title { font-weight: 900; font-size: 11.5px; margin-bottom: 2px; }
+  .spell-detail-meta { font-size: 10px; color: #b9d7ff; margin-bottom: 2px; }
+
+  .start-btn {
+    width: 100%; min-height: 44px; border-radius: 12px;
+    border: 1.5px solid #ffe08a;
+    background: linear-gradient(180deg, #cf9c36 0%, #916214 100%);
+    color: #140f05; font-size: 15px; font-weight: 900; cursor: pointer;
+    box-shadow: 0 4px 18px rgba(240, 201, 109, 0.32);
+  }
+  .start-btn:active { transform: scale(0.98); }
+  .start-btn:disabled {
+    opacity: 0.48; cursor: not-allowed;
+    background: linear-gradient(180deg, #565664, #32323d); color: #d5d7e0; border-color: #78788a;
+  }
+
+  /* Battle HUD (Landscape optimized) */
+  #battle-screen {
+    justify-content: space-between;
+    padding: calc(6px + var(--safe-top)) calc(12px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  }
+  .hud-top { width: 100%; padding-right: 90px; }
+  .hell-pill {
+    margin: 0 auto 4px; padding: 3px 10px; border-radius: 999px;
+    background: rgba(96, 14, 18, 0.92); border: 1px solid rgba(255, 92, 92, 0.72);
+    color: #ffd8d8; font-size: 10.5px; font-weight: 800; width: fit-content;
+  }
+  .fighter-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 720px; }
+  .f-box {
+    background: rgba(10, 14, 26, 0.78); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 10px; padding: 5px 8px; backdrop-filter: blur(6px);
+  }
+  .f-name-row { display: flex; justify-content: space-between; font-size: 11px; font-weight: 800; margin-bottom: 3px; }
+  .f-status { font-size: 10px; color: var(--gold); }
+  .bar-track { width: 100%; height: 9px; background: rgba(230, 76, 76, 0.22); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #cf3131, #ff6b6b); transition: width 0.12s; }
+  .bar-track.mp { height: 5px; margin-top: 3px; background: rgba(76, 163, 255, 0.22); }
+  .bar-fill.mp { background: linear-gradient(90deg, #2578db, #6dc1ff); }
+  .bar-text { font-size: 9.5px; color: #dfe4f0; margin-top: 2px; display: flex; justify-content: space-between; }
+
+  .callout-layer {
+    position: absolute; left: 0; right: 0; top: 18%;
+    z-index: 15; pointer-events: none; text-align: center;
+  }
+  .spell-callout {
+    display: inline-block; font-family: 'Hahmlet', Georgia, serif;
+    font-size: clamp(19px, 3.8vw, 28px); font-weight: 800; color: #fff;
+    text-shadow: 0 0 16px currentColor, 0 2px 10px #000;
+    opacity: 0; transform: scale(0.86); transition: opacity 0.16s, transform 0.16s;
+  }
+  .spell-callout.show { opacity: 1; transform: scale(1); }
+  .sub-callout { font-size: 11.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 6px #000; }
+
+  /* Beam Clash Minimal Bottom Button */
+  #clash-panel {
+    position: absolute; left: 50%; bottom: calc(14px + var(--safe-bottom));
+    transform: translateX(-50%); z-index: 25; width: min(64vw, 290px);
+    background: transparent; text-align: center; pointer-events: auto;
+  }
+  .clash-tap-btn {
+    width: 100%; min-height: 54px; border-radius: 999px;
+    border: 2px solid #fff3b8;
+    background: linear-gradient(180deg, rgba(242, 183, 73, 0.95), rgba(196, 110, 24, 0.95));
+    color: #160e02; font-size: 17px; font-weight: 900; cursor: pointer;
+    box-shadow: 0 0 28px rgba(255, 210, 80, 0.72), 0 6px 18px rgba(0,0,0,0.55);
+    touch-action: none;
+  }
+  .clash-tap-btn:active { transform: scale(0.93); }
+
+  /* Bottom Controls */
+  .hud-bottom {
+    width: 100%; display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 10px; pointer-events: none;
+  }
+  .joystick-wrap { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .joystick-base {
+    position: relative; width: 108px; height: 108px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(240, 201, 109, 0.14) 0%, rgba(12, 16, 28, 0.72) 72%);
+    border: 2px solid rgba(240, 201, 109, 0.48); touch-action: none;
+  }
+  .joystick-ring { position: absolute; inset: 20px; border-radius: 50%; border: 1px dashed rgba(240, 201, 109, 0.28); pointer-events: none; }
+  .joystick-knob {
+    position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+    border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe69a, #b88422);
+    border: 2px solid rgba(255,255,255,0.75); pointer-events: none;
+  }
+  .joy-label { font-size: 9.5px; font-weight: 700; color: rgba(240, 201, 109, 0.85); text-shadow: 0 1px 4px #000; }
+
+  .spell-grid {
+    pointer-events: auto;
+    display: grid; grid-template-columns: repeat(2, minmax(118px, 152px)); gap: 6px;
+  }
+  .spell-btn {
+    position: relative; overflow: hidden; min-height: 54px; border-radius: 11px;
+    border: 1.5px solid rgba(255,255,255,0.22); background: rgba(12, 17, 30, 0.88);
+    color: var(--text); padding: 6px 8px; text-align: left; cursor: pointer;
+    display: flex; flex-direction: column; justify-content: space-between;
+    touch-action: none; backdrop-filter: blur(6px);
+  }
+  .spell-btn:active { transform: scale(0.95); }
+  .spell-btn:disabled { opacity: 0.45; cursor: default; }
+  .spell-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+  .spell-kr { font-size: 11px; font-weight: 800; line-height: 1.1; }
+  .spell-cost { font-size: 9.5px; font-weight: 800; color: #7cc6ff; }
+  .spell-desc { font-size: 9px; color: #e2dac9; line-height: 1.1; }
+  .cd-overlay { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.62); pointer-events: none; height: 0%; }
+
+  /* Result Screen */
+  #result-screen {
+    background: rgba(6, 9, 18, 0.76); backdrop-filter: blur(8px);
+    align-items: center; justify-content: center; padding: 14px; pointer-events: auto;
+  }
+  .result-card {
+    width: min(86vw, 400px); background: rgba(14, 18, 32, 0.96);
+    border: 1.5px solid var(--gold); border-radius: 18px; padding: 18px 16px;
+    text-align: center; box-shadow: 0 12px 42px rgba(0,0,0,0.65);
+  }
+  .result-title { font-family: 'Hahmlet', Georgia, serif; font-size: 24px; margin: 0 0 4px; color: var(--gold); }
+  .result-sub { font-size: 12px; color: #e3e6f0; margin: 0 0 8px; line-height: 1.4; }
+  .unlock-banner {
+    background: rgba(240, 201, 109, 0.16); border: 1px solid var(--gold);
+    border-radius: 10px; padding: 6px 10px; margin-bottom: 10px;
+    font-size: 12px; font-weight: 800; color: #ffe08a;
+  }
+  .result-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 12px; }
+  .r-stat { background: rgba(255,255,255,0.06); border-radius: 10px; padding: 7px; }
+  .r-stat-val { font-size: 18px; font-weight: 900; color: var(--gold); }
+  .r-stat-lbl { font-size: 10px; color: var(--muted); }
+  .result-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .sec-btn {
+    min-height: 44px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(255,255,255,0.08); color: var(--text); font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .sec-btn:active { transform: scale(0.97); }
+</style>
+</head>
+<body>
+<div id="game-stage">
+<canvas id="scene"></canvas>
+
+<!-- Landscape Enforcement Overlay -->
+<div id="rotate-overlay">
+  <div class="rot-icon">📱</div>
+  <h2 class="rot-title">가로로 돌려 주세요!</h2>
+  <p class="rot-sub">3D 경기장이랑 캐릭터 설명창이 한눈에 보이도록<br>가로 화면 전용으로 만들어졌어요.</p>
+  <button id="btn-dismiss-rot" class="rot-btn">지금 화면으로 잠깐 보기</button>
+</div>
+
+<div class="top-tools">
+  <button id="btn-back" class="tool-btn hidden" aria-label="캐릭터 선택으로">←</button>
+  <button id="btn-mute" class="tool-btn" aria-label="소리 켜기 끄기">🔊</button>
+</div>
+
+<div class="callout-layer">
+  <div id="spell-callout" class="spell-callout"></div>
+  <div id="sub-callout" class="sub-callout"></div>
+</div>
+
+<!-- Entry Mode Screen (Single / Multi) -->
+<div id="mode-screen" class="screen">
+  <div class="mode-top">
+    <div id="net-badge" class="net-badge offline">✈️ 확인 중...</div>
+    <button id="btn-open-auth" class="acct-btn">👤 로그인 / 회원가입</button>
+  </div>
+  <div class="mode-center">
+    <h1 class="mode-hero">⚡ 호그와트 3D 대결장</h1>
+    <p class="mode-sub">원하는 모드를 선택하세요</p>
+    <div class="mode-cards">
+      <button id="btn-mode-single" class="mode-card single">
+        <div class="mode-card-ico">⚔️</div>
+        <div class="mode-card-title">싱글</div>
+        <div class="mode-card-desc">내 캐릭터를 고르고<br>내 레벨 해금 랜덤 상대와 대전!<br>(오프라인 가능 · 오프라인 시 기록 저장 안 됨)</div>
+      </button>
+      <button id="btn-mode-multi" class="mode-card multi">
+        <div class="mode-card-ico">🌐</div>
+        <div class="mode-card-title">멀티</div>
+        <div class="mode-card-desc">다른 플레이어와 실시간 1:1 대결!<br>캐릭터 선택 → VS 공개 → 전투<br>승리 +50승 · 패배 -10승</div>
+      </button>
+    </div>
+  </div>
+  <div class="mode-foot">온라인에서는 싱글·멀티 모두 같은 계정으로 승리·레벨이 공유돼요.</div>
+</div>
+
+<!-- Multiplayer Lobby Screen -->
+<div id="multi-lobby" class="screen hidden">
+  <div class="lobby-card">
+    <h2 class="modal-title">🌐 멀티플레이어 대전</h2>
+    <p id="lobby-status" class="modal-msg">빠른 매칭이나 방 코드로 친구와 대전하세요! (승리 +50 / 패배 -10)</p>
+    <div id="lobby-code-box" class="lobby-code-big hidden">----</div>
+    <div class="modal-row">
+      <button id="btn-multi-quick" class="start-btn">⚡ 빠른 매칭</button>
+      <button id="btn-multi-create" class="sec-btn">🏠 방 만들기</button>
+    </div>
+    <div class="modal-row">
+      <input id="inp-room-code" class="modal-input" maxlength="6" placeholder="방 코드 4자리 입력" />
+      <button id="btn-multi-join" class="sec-btn" style="max-width:120px;">입장</button>
+    </div>
+    <button id="btn-lobby-back" class="sec-btn">← 모드 선택으로</button>
+  </div>
+</div>
+
+<!-- VS Reveal GUI -->
+<div id="vs-screen" class="screen hidden">
+  <div class="vs-wrap">
+    <div class="vs-card left">
+      <div id="vs-p1-name" class="vs-player">플레이어 1</div>
+      <div id="vs-p1-icon" class="vs-icon">⚡</div>
+      <div id="vs-p1-char" class="vs-char">해리 포터</div>
+      <div id="vs-p1-house" class="vs-house">그리핀도르</div>
+    </div>
+    <div class="vs-badge">VS</div>
+    <div class="vs-card right">
+      <div id="vs-p2-name" class="vs-player">플레이어 2</div>
+      <div id="vs-p2-icon" class="vs-icon">🐍</div>
+      <div id="vs-p2-char" class="vs-char">볼드모트</div>
+      <div id="vs-p2-house" class="vs-house">슬리데린</div>
+    </div>
+  </div>
+  <div id="vs-countdown" class="vs-sub">잠시 후 결투가 시작됩니다!</div>
+</div>
+
+<!-- Auth Modal -->
+<div id="auth-modal" class="modal-bg hidden">
+  <div class="modal-card">
+    <h3 class="modal-title">🧙 온라인 계정</h3>
+    <div class="auth-tabs">
+      <button id="auth-tab-login" class="auth-tab active">로그인</button>
+      <button id="auth-tab-reg" class="auth-tab">회원가입</button>
+    </div>
+    <input id="auth-user" class="modal-input" maxlength="16" placeholder="닉네임 (2~16자)" />
+    <input id="auth-pass" class="modal-input" type="password" placeholder="비밀번호 (4자 이상)" />
+    <div id="auth-err" class="modal-err"></div>
+    <div class="modal-row">
+      <button id="btn-auth-close" class="sec-btn">닫기</button>
+      <button id="btn-auth-submit" class="start-btn">로그인</button>
+    </div>
+    <button id="btn-auth-logout" class="sec-btn hidden">로그아웃</button>
+  </div>
+</div>
+
+<!-- Offline Notice Modal -->
+<div id="offline-modal" class="modal-bg hidden">
+  <div class="modal-card">
+    <h3 class="modal-title">✈️ 오프라인 안내</h3>
+    <p id="offline-modal-msg" class="modal-msg">온라인에서만 멀티가 가능해요. 이용하실 수 없어요.</p>
+    <button id="btn-offline-ok" class="start-btn">확인</button>
+  </div>
+</div>
+
+<!-- Landscape Split Character Select Screen -->
+<div id="select-screen" class="screen hidden">
+  <div class="sel-topbar">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button id="btn-sel-home" class="tool-btn" style="width:auto;padding:0 10px;font-size:12px;">←</button>
+      <h1 class="hero-title" id="sel-title">⚡ 호그와트 3D 대결장</h1>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <div id="multi-timer-pill" class="multi-timer-pill hidden">⏱ 15초</div>
+      <div class="stats-pill">
+        <span><strong id="stat-lvl">Lv.1</strong> (<strong id="stat-xp">0/10승</strong>)</span>
+        <span>누적 <strong id="stat-wins">0</strong>승</span>
+        <span>최고연승 <strong id="stat-best">0</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sel-split">
+    <div class="sel-left">
+      <div id="random-opp-banner" class="random-opp-banner">🎲 상대: 내 레벨 해금 캐릭터 중 랜덤 매칭!</div>
+      <div class="pick-tabs hidden">
+        <button id="tab-player" class="pick-tab active">🔵 나: <span id="lbl-player">해리 포터</span></button>
+        <button id="tab-enemy" class="pick-tab">🔴 상대: <span id="lbl-enemy">볼드모트</span></button>
+      </div>
+      <div id="char-grid" class="char-grid"></div>
+      <div class="diff-row">
+        <button class="diff-btn" data-diff="easy">입문자</button>
+        <button class="diff-btn active" data-diff="normal">대결 클럽</button>
+        <button class="diff-btn" data-diff="hard">마법사 대전</button>
+        <button class="diff-btn" data-diff="hell">🔥 헬</button>
+      </div>
+    </div>
+
+    <div class="sel-right">
+      <div class="info-panel">
+        <div class="info-head">
+          <div id="info-icon" class="info-icon">⚡</div>
+          <div>
+            <div id="info-name" class="info-name">해리 포터</div>
+            <div id="info-meta" class="info-meta">그리핀도르 · 호랑가시나무</div>
+          </div>
+          <div id="info-unlock" class="unlock-chip">기본</div>
+        </div>
+        <div class="stat-mini-row">
+          <div>❤️ 체력 <strong id="info-hp">125</strong></div>
+          <div>💧 마나회복 <strong id="info-mp">14.0/초</strong></div>
+        </div>
+        <div id="info-trait" class="trait-box"></div>
+        <div id="info-pro" class="pro-line"></div>
+        <div id="info-con" class="con-line"></div>
+        <div id="info-spells" class="lore-spells"></div>
+        <div id="spell-detail-box" class="spell-detail-box hidden"></div>
+      </div>
+      <button id="btn-start" class="start-btn">⚡ 3D 경기장 입장!</button>
+    </div>
+  </div>
+</div>
+
+<!-- Battle Screen -->
+<div id="battle-screen" class="screen hidden">
+  <div class="hud-top">
+    <div id="hell-pill" class="hell-pill hidden">🔥 헬 1/10판 · 승 0 · 학습 50%</div>
+    <div class="fighter-bars">
+      <div class="f-box">
+        <div class="f-name-row"><span id="p-name">해리 포터</span><span id="p-status" class="f-status"></span></div>
+        <div class="bar-track"><div id="p-hp-fill" class="bar-fill" style="width:100%"></div></div>
+        <div class="bar-text"><span id="p-hp-txt">125/125</span><span id="p-mp-txt">마나 100</span></div>
+        <div class="bar-track mp"><div id="p-mp-fill" class="bar-fill mp" style="width:100%"></div></div>
+      </div>
+      <div class="f-box">
+        <div class="f-name-row"><span id="e-name">볼드모트</span><span id="e-status" class="f-status"></span></div>
+        <div class="bar-track"><div id="e-hp-fill" class="bar-fill" style="width:100%"></div></div>
+        <div class="bar-text"><span id="e-hp-txt">138/138</span><span id="e-mp-txt">마나 100</span></div>
+        <div class="bar-track mp"><div id="e-mp-fill" class="bar-fill mp" style="width:100%"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="joystick-wrap">
+      <div id="joystick-base" class="joystick-base">
+        <div class="joystick-ring"></div>
+        <div id="joystick-knob" class="joystick-knob"></div>
+      </div>
+      <div class="joy-label">이동 조이스틱</div>
+    </div>
+    <div id="spell-grid" class="spell-grid"></div>
+  </div>
+</div>
+
+<!-- Beam Clash Minimal Button -->
+<div id="clash-panel" class="hidden">
+  <button id="btn-clash-tap" class="clash-tap-btn">⚡ 연타해서 밀어내기!</button>
+</div>
+
+<!-- Result Overlay -->
+<div id="result-screen" class="screen hidden">
+  <div class="result-card">
+    <h2 id="result-title" class="result-title">🏆 승리!</h2>
+    <p id="result-sub" class="result-sub">멋진 대결이었어요!</p>
+    <div id="unlock-banner" class="unlock-banner hidden"></div>
+    <div class="result-stats">
+      <div class="r-stat"><div class="r-stat-val" id="res-streak">+3승</div><div class="r-stat-lbl">획득 / 기록</div></div>
+      <div class="r-stat"><div class="r-stat-val" id="res-dmg">Lv.1</div><div class="r-stat-lbl">현재 상태</div></div>
+    </div>
+    <div class="result-actions">
+      <button id="btn-rematch" class="start-btn">🔁 한 판 더!</button>
+      <button id="btn-change-char" class="sec-btn">캐릭터 선택</button>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const storeGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
+  const storeSet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch (e) {} };
+
+  let totalWins = parseInt(storeGet('hp3d_wins', '0'), 10) || 0;
+  let winStreak = parseInt(storeGet('hp3d_streak', '0'), 10) || 0;
+  let bestStreak = parseInt(storeGet('hp3d_best_streak', '0'), 10) || 0;
+  let playerLevel = parseInt(storeGet('hp3d_level', '1'), 10) || 1;
+  let playerXP = parseInt(storeGet('hp3d_xp', '0'), 10) || 0;
+  let isMuted = storeGet('hp3d_mute', '0') === '1';
+
+  const winsNeeded = (lv) => 10 + (lv - 1) * 10 + Math.floor((lv - 1) * Math.max(0, lv - 2) * 2.5);
+  const BASE_REWARDS = { easy: { wins: 1 }, normal: { wins: 3 }, hard: { wins: 7 }, hell: { wins: 15 } };
+
+  let isOnline = false;
+  let playMode = 'single';
+  let authToken = storeGet('hp3d_auth_token', '');
+  let currentAccount = null;
+  let authMode = 'login';
+  let multiRoom = null;
+  let multiPollTimer = null;
+  let multiSyncTimer = null;
+  let multiLastSeq = 0;
+  let multiOutEvents = [];
+  let multiSelectedReady = false;
+  let multiReportedWin = false;
+  let pendingAfterAuth = null;
+
+  function applyAccountWins(wins) {
+    const w = Math.max(0, parseInt(wins, 10) || 0);
+    totalWins = w;
+    let lv = 1, rem = w;
+    while (rem >= winsNeeded(lv)) { rem -= winsNeeded(lv); lv++; }
+    playerLevel = lv;
+    playerXP = rem;
+  }
+  function resetOfflineProgress() {
+    totalWins = 0; playerLevel = 1; playerXP = 0; winStreak = 0; bestStreak = 0;
+  }
+  function updateNetUI() {
+    const nb = document.getElementById('net-badge');
+    const ab = document.getElementById('btn-open-auth');
+    if (isOnline) {
+      nb.textContent = '🌐 온라인 연결됨';
+      nb.className = 'net-badge online';
+      ab.textContent = currentAccount ? `👤 ${currentAccount.username} · Lv.${currentAccount.level} (${currentAccount.wins}승)` : '👤 로그인 / 회원가입';
+    } else {
+      nb.textContent = '✈️ 오프라인 (기록 저장 안 됨)';
+      nb.className = 'net-badge offline';
+      ab.textContent = '✈️ 오프라인';
+    }
+    refreshStatsPill();
+  }
+  async function apiFetch(path, method='GET', body=null) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+    const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({ ok: false, error: '응답 오류' }));
+    if (!res.ok && !data.error) data.error = '요청 실패';
+    return data;
+  }
+  async function checkOnlineStatus() {
+    if (!navigator.onLine) { isOnline = false; resetOfflineProgress(); updateNetUI(); return false; }
+    try {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 2500);
+      const res = await fetch('api/ping', { signal: ctrl.signal });
+      clearTimeout(tid);
+      isOnline = res.ok;
+    } catch (e) { isOnline = false; }
+    if (isOnline && authToken) {
+      try {
+        const me = await apiFetch('api/auth/me');
+        if (me && me.ok && me.account) {
+          currentAccount = me.account;
+          applyAccountWins(me.account.wins);
+        } else {
+          authToken = ''; storeSet('hp3d_auth_token', ''); currentAccount = null;
+        }
+      } catch (e) {}
+    } else if (!isOnline) {
+      resetOfflineProgress();
+    }
+    updateNetUI();
+    return isOnline;
+  }
+  function showOfflineModal(msg) {
+    document.getElementById('offline-modal-msg').textContent = msg || '온라인에서만 멀티가 가능해요. 이용하실 수 없어요.';
+    document.getElementById('offline-modal').classList.remove('hidden');
+  }
+  function openAuthModal(nextFn=null) {
+    if (!isOnline) { showOfflineModal('오프라인에서는 로그인할 수 없어요. 싱글 모드로 플레이할 수 있지만 기록은 저장되지 않아요.'); return; }
+    pendingAfterAuth = nextFn;
+    document.getElementById('auth-err').textContent = '';
+    document.getElementById('btn-auth-logout').classList.toggle('hidden', !currentAccount);
+    if (currentAccount) document.getElementById('auth-user').value = currentAccount.username;
+    document.getElementById('auth-modal').classList.remove('hidden');
+  }
+
+  // Fixed 960x540 virtual viewport: identical layout in portrait & landscape browsers!
+  const STAGE_W = 960, STAGE_H = 540;
+  const gameStage = document.getElementById('game-stage');
+  let isRotated = false, stageScale = 1;
+  function updateOrientation() {
+    const vwW = window.innerWidth, vhH = window.innerHeight;
+    isRotated = vhH > vwW;
+    if (isRotated) {
+      stageScale = Math.min(vwW / STAGE_H, vhH / STAGE_W);
+      gameStage.style.transform = `translate(-50%, -50%) rotate(90deg) scale(${stageScale})`;
+    } else {
+      stageScale = Math.min(vwW / STAGE_W, vhH / STAGE_H);
+      gameStage.style.transform = `translate(-50%, -50%) scale(${stageScale})`;
+    }
+  }
+  updateOrientation();
+  window.addEventListener('resize', updateOrientation);
+  window.addEventListener('orientationchange', () => setTimeout(updateOrientation, 120));
+  function tryLockLandscape() {
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  // Audio
+  let audioCtx = null;
+  function ensureAudio() {
+    if (isMuted) return null;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function tone(f1, f2, dur, type = 'sine', vol = 0.11) {
+    const ctx = ensureAudio(); if (!ctx) return;
+    try {
+      const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f1, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(40, f2), t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) {}
+  }
+  const sfxSpell = (k) => k === 'shield' ? tone(520,880,0.24,'triangle',0.12) : k === 'dark' ? tone(240,75,0.28,'sawtooth',0.10) : k === 'heal' ? tone(440,880,0.3,'sine',0.11) : k === 'dispel' ? tone(600,1180,0.22,'triangle',0.1) : tone(420,180,0.2,'sawtooth',0.09);
+  const sfxHit = (h) => tone(h ? 180 : 280, 48, h ? 0.28 : 0.16, 'sawtooth', h ? 0.15 : 0.1);
+  const sfxClash = () => tone(250 + Math.random() * 140, 620, 0.1, 'sawtooth', 0.09);
+  const sfxWin = () => [523,659,784,1047].forEach((f,i)=>setTimeout(()=>tone(f,f*1.02,0.24,'triangle',0.12),i*100));
+  const sfxLose = () => [340,290,230,170].forEach((f,i)=>setTimeout(()=>tone(f,f*0.96,0.26,'sawtooth',0.09),i*110));
+
+  // Spells
+  const SPELLS = {
+    expelliarmus:  { id:'expelliarmus',  kr:'엑스펠리아르무스', en:'Expelliarmus', desc:'무장 해제 · 경직', cost:20, cd:2.1, dmg:22, speed:14.5, hex:'#ff4238', kind:'beam', stun:1.0, clash:true },
+    stupefy:       { id:'stupefy',       kr:'스투페파이',       en:'Stupefy',      desc:'기절 광선 · 빠름', cost:16, cd:1.4, dmg:18, speed:16.5, hex:'#ff6248', kind:'beam', knock:0.9, clash:true },
+    protego:       { id:'protego',       kr:'프로테고',         en:'Protego',      desc:'방패 · 주문 반사', cost:18, cd:3.2, dmg:0,  speed:0,    hex:'#59c7ff', kind:'shield', shieldDur:2.2 },
+    patronum:      { id:'patronum',      kr:'익스펙토 패트로눔', en:'Patronum',    desc:'수호령 · 회복+정화', cost:30, cd:5.0, dmg:16, speed:13.5, hex:'#d7f2ff', kind:'heal', heal:22, clash:true },
+    sectumsempra:  { id:'sectumsempra',  kr:'섹툼셈프라',       en:'Sectumsempra', desc:'베기 저주 · 출혈', cost:26, cd:3.5, dmg:26, speed:15.5, hex:'#dc2858', kind:'dark', dot:18, clash:true },
+    tarantallegra: { id:'tarantallegra', kr:'타란탈레그라',     en:'Tarantallegra',desc:'춤추는 다리 · 방해', cost:20, cd:3.4, dmg:14, speed:14.0, hex:'#f2dc38', kind:'beam', dance:2.6 },
+    serpensortia:  { id:'serpensortia',  kr:'세르펜소르티아',   en:'Serpensortia', desc:'독사 소환 · 독피해', cost:22, cd:3.5, dmg:18, speed:11.8, hex:'#3deb70', kind:'beam', dot:16 },
+    everte:        { id:'everte',        kr:'에베르테 스타툼',  en:'Everte Statum',desc:'강력 밀쳐내기',    cost:18, cd:2.0, dmg:17, speed:16.0, hex:'#ffa32e', kind:'beam', knock:1.8, clash:true },
+    rictusempra:   { id:'rictusempra',   kr:'릭투셈프라',       en:'Rictusempra',  desc:'간지럼 · 빠른 견제', cost:12, cd:1.0, dmg:12, speed:18.0, hex:'#d8e0ff', kind:'beam', stun:0.45 },
+    finite:        { id:'finite',        kr:'피니테 인칸타템',  en:'Finite',       desc:'마법 해제 · 마나+', cost:12, cd:3.8, dmg:0,  speed:0,    hex:'#ffd65c', kind:'dispel', manaGain:28 },
+    crucio:        { id:'crucio',        kr:'크루시오',         en:'Crucio',       desc:'고통의 저주 · 경직', cost:28, cd:4.0, dmg:24, speed:14.8, hex:'#c22eeb', kind:'dark', stun:1.1, dot:12, clash:true },
+    avada:         { id:'avada',         kr:'아바다 케다브라',  en:'Avada Kedavra',desc:'살인 저주 · 초대형', cost:40, cd:5.8, dmg:42, speed:15.2, hex:'#24ff57', kind:'dark', clash:true }
+  };
+
+  // 12 Characters (6 Default + 6 Level-Up Unlockable Rewards!)
+  const CHARACTERS = [
+    { id:'harry', unlockLv:1, name:'해리 포터', house:'그리핀도르', icon:'⚡', wand:'호랑가시나무 · 11인치 · 불사조 깃털', hp:125, manaRegen:14,
+      trait:'어떤 상대와도 안정적으로 싸우는 올라운더 마법사.', pro:'장점: 무장해제·방패·회복 균형이 완벽해요.', con:'단점: 한 방 폭발 딜이 조금 부족해요.',
+      robe:[30,34,48], accent:[185,34,40], scarf:[235,185,45], skin:[236,196,165], hair:[26,22,22], wandCol:[120,72,34], swatch:'#a82027',
+      spells:['expelliarmus','stupefy','protego','patronum'] },
+    { id:'hermione', unlockLv:1, name:'헤르미온느', house:'그리핀도르', icon:'📚', wand:'포도나무 · 10.75인치 · 용의 심장', hp:115, manaRegen:17.5,
+      trait:'엄청난 마나 회복으로 주문을 끊임없이 이어가는 두뇌파.', pro:'장점: 마나 회복 최상위권·해제와 견제가 빨라요.', con:'단점: 체력이 낮아서 큰 저주에 약해요.',
+      robe:[34,34,52], accent:[192,42,48], scarf:[242,196,56], skin:[240,202,174], hair:[92,54,28], wandCol:[132,86,48], swatch:'#b94e2c',
+      spells:['stupefy','rictusempra','protego','finite'] },
+    { id:'draco', unlockLv:1, name:'드레이코 말포이', house:'슬리데린', icon:'🐍', wand:'산사나무 · 10인치 · 유니콘 털', hp:118, manaRegen:15,
+      trait:'독사와 춤추는 다리로 상대를 괴롭히는 변수 창출형.', pro:'장점: 독·밀쳐내기·방해로 템포를 뺏기 좋아요.', con:'단점: 정면 화력 싸움에서 밀릴 수 있어요.',
+      robe:[24,38,32], accent:[32,130,76], scarf:[192,204,212], skin:[244,220,204], hair:[238,226,175], wandCol:[66,52,42], swatch:'#207a49',
+      spells:['everte','tarantallegra','serpensortia','protego'] },
+    { id:'dumbledore', unlockLv:1, name:'덤블도어', house:'그리핀도르', icon:'🌟', wand:'딱총나무 지팡이 · 15인치 · 세스트랄 털', hp:145, manaRegen:16,
+      trait:'높은 체력과 정화로 오래 버티며 제압하는 대마법사.', pro:'장점: 기본 캐릭터 최고 체력·안정적인 회복/해제.', con:'단점: 지속 피해나 저주계 주문이 없어요.',
+      robe:[72,50,118], accent:[176,144,228], scarf:[242,205,92], skin:[235,198,172], hair:[232,232,240], hat:true, beard:true, wandCol:[96,74,54], swatch:'#6a4ea8',
+      spells:['expelliarmus','patronum','finite','everte'] },
+    { id:'snape', unlockLv:1, name:'스네이프', house:'슬리데린', icon:'🦇', wand:'흑단나무 계열 · 정교한 주문 방어', hp:132, manaRegen:13.8,
+      trait:'출혈 저주와 마법 해제로 반격하는 냉철한 전략가.', pro:'장점: 섹툼셈프라 출혈 딜+피니테 카운터가 강해요.', con:'단점: 마나 회복이 살짝 느려서 아껴 써야 해요.',
+      robe:[20,22,30], accent:[38,92,76], scarf:[95,110,122], skin:[228,210,194], hair:[14,14,18], wandCol:[42,36,36], swatch:'#232833',
+      spells:['expelliarmus','sectumsempra','finite','protego'] },
+    { id:'voldemort', unlockLv:1, name:'볼드모트', house:'슬리데린', icon:'💀', wand:'주목나무 · 13.5인치 · 불사조 깃털', hp:138, manaRegen:14.8,
+      trait:'압도적인 어둠의 저주로 상대를 짓누르는 공격형.', pro:'장점: 아바다 케다브라·크루시오 초대형 화력!', con:'단점: 마나 소모가 커서 빗나가면 빈틈이 커요.',
+      robe:[18,28,24], accent:[28,104,56], scarf:[46,158,76], skin:[218,226,216], hair:[218,226,216], bald:true, redEyes:true, wandCol:[214,202,178], swatch:'#1c5a34',
+      spells:['avada','crucio','serpensortia','protego'] },
+    // Level-Up Unlock Rewards!
+    { id:'ron', unlockLv:2, name:'론 위즐리', house:'그리핀도르', icon:'🧡', wand:'버드나무 · 14인치 · 유니콘 털', hp:142, manaRegen:14.2,
+      trait:'몸빵으로 버티며 기절과 밀쳐내기를 퍼붓는 돌격형.', pro:'장점: 높은 체력 + 빠른 연속 타격 압박이 좋아요.', con:'단점: 방패(프로테고)가 없어서 직접 피해야 해요!',
+      robe:[36,28,30], accent:[218,92,32], scarf:[240,185,54], skin:[238,198,172], hair:[204,88,36], wandCol:[126,84,48], swatch:'#cc5b22',
+      spells:['stupefy','everte','rictusempra','expelliarmus'] },
+    { id:'bellatrix', unlockLv:3, name:'벨라트릭스', house:'슬리데린', icon:'🖤', wand:'호두나무 · 12.75인치 · 용의 심장', hp:104, manaRegen:19.0,
+      trait:'죽음을 먹는 자의 극단적인 유리대포 폭딜형!', pro:'장점: 마나 회복 1위! 크루시오·아바다를 난사해요.', con:'단점: 체력이 가장 낮아서 몇 대 맞으면 위험해요.',
+      robe:[18,16,26], accent:[138,24,78], scarf:[62,24,48], skin:[230,218,214], hair:[18,14,20], wandCol:[54,32,26], swatch:'#781a4a',
+      spells:['avada','crucio','sectumsempra','tarantallegra'] },
+    { id:'mcgonagall', unlockLv:4, name:'맥고나걸', house:'그리핀도르', icon:'🐱', wand:'전나무 · 9.5인치 · 용의 심장', hp:134, manaRegen:16.2,
+      trait:'방어와 해제가 완벽한 정통 호그와트 듀얼 마스터.', pro:'장점: 프로테고·피니테·기절·무장해제 빈틈이 없어요.', con:'단점: 독/출혈 같은 지속 피해가 전혀 없어요.',
+      robe:[24,46,36], accent:[186,44,44], scarf:[220,182,72], skin:[232,202,184], hair:[48,46,52], hat:true, wandCol:[86,62,40], swatch:'#2d6b4c',
+      spells:['protego','finite','stupefy','expelliarmus'] },
+    { id:'luna', unlockLv:5, name:'루나 러브굿', house:'레번클로', icon:'🌙', wand:'4차원 개성파 지팡이', hp:122, manaRegen:18.2,
+      trait:'수호령과 춤 저주로 상대를 교란하는 지구전 특화.', pro:'장점: 회복+정화+마나 회전력이 매우 뛰어나요.', con:'단점: 정면 폭발 딜이 약해서 길게 싸워야 해요.',
+      robe:[28,46,84], accent:[64,128,224], scarf:[204,158,76], skin:[246,222,206], hair:[242,226,158], wandCol:[132,110,84], swatch:'#3366bb',
+      spells:['patronum','tarantallegra','rictusempra','protego'] },
+    { id:'sirius', unlockLv:6, name:'시리우스 블랙', house:'그리핀도르', icon:'🐾', wand:'날렵하고 거친 전투용 지팡이', hp:130, manaRegen:16.8,
+      trait:'쉴 새 없이 밀쳐내고 경직을 거는 공격적 기동형.', pro:'장점: 섹툼셈프라+밀쳐내기 콤보 압박이 매서워요.', con:'단점: 방어막과 회복기가 없어 회피 실력이 중요해요.',
+      robe:[24,26,34], accent:[156,36,42], scarf:[118,124,138], skin:[230,198,176], hair:[28,24,24], beard:true, wandCol:[62,44,36], swatch:'#46383e',
+      spells:['everte','sectumsempra','expelliarmus','stupefy'] },
+    { id:'grindelwald', unlockLv:7, name:'그린델왈드', house:'슬리데린', icon:'⚡', wand:'딱총나무 지팡이(전설) · 15인치', hp:156, manaRegen:16.0,
+      trait:'최종 해금 보상! 전설급 화력과 체력의 올마이티.', pro:'장점: 전 캐릭터 최고 체력 + 아바다·섹툼셈프라·방패!', con:'단점: 강력한 주문들이라 마나·쿨타임 관리가 필수예요.',
+      robe:[28,24,38], accent:[186,152,58], scarf:[236,204,96], skin:[232,214,198], hair:[232,224,192], wandCol:[186,162,118], swatch:'#5d4724',
+      spells:['avada','sectumsempra','protego','patronum'] },
+    { id:'neville', unlockLv:8, name:'네빌 롱보텀', house:'그리핀도르', icon:'🌿', wand:'벚나무 · 13인치 · 유니콘 털', hp:162, manaRegen:12.8,
+      trait:'끝까지 쓰러지지 않는 불굴의 그리핀도르 탱커!', pro:'장점: 전 캐릭터 최고 체력(162) + 방패·회복 유지력!', con:'단점: 마나 회복이 느리고 한 방 화력이 약해요.',
+      robe:[32,36,42], accent:[176,42,46], scarf:[234,186,52], skin:[236,204,178], hair:[88,62,38], wandCol:[128,74,52], swatch:'#78442a',
+      spells:['protego','patronum','expelliarmus','stupefy'] },
+    { id:'lupin', unlockLv:9, name:'리무스 루핀', house:'그리핀도르', icon:'🐺', wand:'사이프러스 · 10.25인치 · 유니콘 털', hp:136, manaRegen:15.8,
+      trait:'어둠의 마법 방어술 교수의 침착한 정통 교과서 전투.', pro:'장점: 패트로눔·무장해제·해제로 어떤 상대든 대응해요.', con:'단점: 치명적인 저주계 화력이 없어요.',
+      robe:[44,40,36], accent:[162,92,48], scarf:[212,174,78], skin:[228,198,176], hair:[118,96,72], beard:true, wandCol:[104,76,48], swatch:'#6d563c',
+      spells:['expelliarmus','patronum','finite','stupefy'] },
+    { id:'cedric', unlockLv:10, name:'세드릭 디고리', house:'후플푸프', icon:'🦡', wand:'물푸레나무 · 12.25인치 · 유니콘 털', hp:138, manaRegen:16.4,
+      trait:'공정하고 빈틈없는 트리위저드 후플푸프 챔피언!', pro:'장점: 빠른 마나 회전으로 기절·밀쳐내기 연타가 강해요.', con:'단점: 압도적인 한 방 결정타가 부족해요.',
+      robe:[34,34,32], accent:[228,186,42], scarf:[46,44,40], skin:[240,210,186], hair:[88,66,42], wandCol:[154,126,86], swatch:'#b9931c',
+      spells:['stupefy','everte','expelliarmus','protego'] },
+    { id:'twins', unlockLv:11, name:'프레드&조지', house:'그리핀도르', icon:'🎆', wand:'장난감 발명가의 듀오 지팡이', hp:124, manaRegen:18.6,
+      trait:'상대를 웃고 춤추게 만드는 혼란의 장난꾸러기 듀오!', pro:'장점: 초고속 마나로 춤·간지럼·밀쳐내기를 계속 걸어요.', con:'단점: 방패(프로테고)와 큰 딜 주문이 없어요.',
+      robe:[48,28,28], accent:[234,116,32], scarf:[244,200,56], skin:[242,202,174], hair:[214,82,28], wandCol:[156,92,42], swatch:'#d65c1f',
+      spells:['tarantallegra','rictusempra','everte','stupefy'] },
+    { id:'lucius', unlockLv:12, name:'루시우스 말포이', house:'슬리데린', icon:'🎩', wand:'느릅나무 · 18인치 · 용의 심장', hp:132, manaRegen:13.4,
+      trait:'우아하고 비열하게 독사와 무장해제를 쓰는 순수혈통.', pro:'장점: 독사 지속 피해 + 방패 + 저주로 안정적이에요.', con:'단점: 마나 회복이 느려서 빗나가면 불리해요.',
+      robe:[20,30,28], accent:[28,118,74], scarf:[196,204,212], skin:[242,226,214], hair:[236,226,184], wandCol:[42,36,34], swatch:'#274a38',
+      spells:['serpensortia','crucio','expelliarmus','protego'] },
+    { id:'tonks', unlockLv:13, name:'님파도라 통스', house:'후플푸프', icon:'💗', wand:'변신술 오러의 민첩한 지팡이', hp:116, manaRegen:18.8,
+      trait:'번개처럼 움직이며 상대를 쉴 새 없이 견제하는 오러.', pro:'장점: 최상위권 마나 회복 + 빠른 기절·밀쳐내기 콤보!', con:'단점: 체력이 낮아 큰 저주 한 방을 조심해야 해요.',
+      robe:[42,26,48], accent:[236,84,168], scarf:[234,194,54], skin:[242,210,188], hair:[240,86,174], wandCol:[112,72,96], swatch:'#c93c8c',
+      spells:['rictusempra','stupefy','everte','protego'] },
+    { id:'moody', unlockLv:14, name:'매드아이 무디', house:'그리핀도르', icon:'👁️', wand:'전설의 베테랑 오러 지팡이', hp:150, manaRegen:15.2,
+      trait:'방심을 모르는 실전 최강 오러! 해제와 경직의 달인.', pro:'장점: 높은 체력(150) + 피니테·무장해제·기절 압박!', con:'단점: 회복기와 방패가 없어 끝까지 공격해야 해요.',
+      robe:[38,34,30], accent:[140,104,58], scarf:[88,78,66], skin:[216,186,162], hair:[128,116,104], wandCol:[76,58,40], swatch:'#5a4630',
+      spells:['finite','expelliarmus','stupefy','sectumsempra'] },
+    { id:'newt', unlockLv:15, name:'뉴트 스캐맨더', house:'후플푸프', icon:'🧳', wand:'마법동물학자의 라임나무 지팡이', hp:144, manaRegen:17.2,
+      trait:'신비한 생물과 수호령으로 오래 버티는 지구전 천재.', pro:'장점: 독사·회복·방패·해제가 모두 있어 생존력 최강!', con:'단점: 정면 폭발 딜이 약해 전투가 길어져요.',
+      robe:[28,54,74], accent:[224,184,48], scarf:[68,58,34], skin:[240,206,182], hair:[146,84,44], wandCol:[116,86,58], swatch:'#2d6180',
+      spells:['serpensortia','patronum','protego','finite'] }
+  ];
+  const getChar = (id) => CHARACTERS.find(c => c.id === id) || CHARACTERS[0];
+  const isUnlocked = (c) => playerLevel >= c.unlockLv;
+
+  function grantVictoryReward(diffKey, bonusWins = 0) {
+    const base = BASE_REWARDS[diffKey] || BASE_REWARDS.normal;
+    const gainedWins = base.wins + bonusWins;
+    totalWins += gainedWins;
+    playerXP += gainedWins;
+    const prevLv = playerLevel;
+    while (playerXP >= winsNeeded(playerLevel)) {
+      playerXP -= winsNeeded(playerLevel);
+      playerLevel += 1;
+    }
+    const newlyUnlocked = CHARACTERS.filter(c => c.unlockLv > prevLv && c.unlockLv <= playerLevel);
+    if (isOnline) {
+      storeSet('hp3d_wins', totalWins);
+      storeSet('hp3d_level', playerLevel);
+      storeSet('hp3d_xp', playerXP);
+      if (currentAccount && authToken) {
+        apiFetch('api/account/single_result', 'POST', { win_delta: gainedWins }).then(r => {
+          if (r && r.ok && r.account) {
+            currentAccount = r.account;
+            applyAccountWins(r.account.wins);
+            updateNetUI();
+          }
+        }).catch(() => {});
+      }
+    }
+    return { gainedWins, leveledUp: playerLevel > prevLv, prevLv, newLv: playerLevel, cur: playerXP, need: winsNeeded(playerLevel), newlyUnlocked };
+  }
+
+  // Selection state
+  let selectedPlayerId = storeGet('hp3d_player', 'harry');
+  let selectedEnemyId = storeGet('hp3d_enemy', 'voldemort');
+  if (!CHARACTERS.some(c => c.id === selectedPlayerId) || !isUnlocked(getChar(selectedPlayerId))) selectedPlayerId = 'harry';
+  if (!CHARACTERS.some(c => c.id === selectedEnemyId)) selectedEnemyId = 'voldemort';
+  let pickMode = 'player';
+  let selectedSpellInfoId = null;
+  let difficulty = 'normal';
+  let gamePhase = 'mode';
+
+  // Arena & Combat
+  const ARENA_X = 6.2, ARENA_Z = 7.4;
+  const mkFighter = (id, side) => {
+    const c = getChar(id);
+    return {
+      char: c, side, hp: c.hp, maxHp: c.hp, mp: 100, maxMp: 100,
+      x: 0, z: side < 0 ? 4.4 : -4.4, vx: 0, vz: 0,
+      yaw: side < 0 ? Math.PI : 0, walkPhase: 0,
+      shield: 0, stun: 0, dance: 0, dot: 0, dotTick: 0,
+      castAnim: 0, hitFlash: 0, fallProg: 0, cds: [0,0,0,0],
+      aiTimer: 1.0, aiMoveX: 0, aiMoveZ: 0, aiMoveTimer: 0
+    };
+  };
+  let player = mkFighter(selectedPlayerId, -1);
+  let enemy = mkFighter(selectedEnemyId, 1);
+  let projectiles = [], particles = [], candles = [];
+  for (let i = 0; i < 16; i++) candles.push({ x:(Math.random()-0.5)*14, y:4.8+Math.random()*2.2, z:(Math.random()-0.5)*16, phase:Math.random()*Math.PI*2, spd:0.9+Math.random()*0.7 });
+
+  const freshBrain = () => ({ round:1, wins:0, learn:0.5, moveLeft:0, moveRight:0, moveFwd:0, moveBack:0, shieldsUsed:0, spellsSeen:0 });
+  let hellBrain = freshBrain(), hellActive = false;
+  let clashState = null, koState = null, camShake = 0, globalTime = 0, playerDmgDealt = 0;
+
+  // Joystick + Keyboard
+  let joyX = 0, joyY = 0, joyActiveId = null;
+  const keys = {};
+  const joyBase = document.getElementById('joystick-base'), joyKnob = document.getElementById('joystick-knob');
+  const JOY_MAX = 36;
+  const updateJoyVisual = () => { joyKnob.style.transform = `translate(${joyX*JOY_MAX}px,${joyY*JOY_MAX}px)`; };
+  const handleJoyMove = (cx, cy) => {
+    const r = joyBase.getBoundingClientRect();
+    const sdx = (cx - (r.left + r.width/2)) / stageScale;
+    const sdy = (cy - (r.top + r.height/2)) / stageScale;
+    let dx = isRotated ? sdy : sdx;
+    let dy = isRotated ? -sdx : sdy;
+    const d = Math.hypot(dx, dy);
+    if (d > JOY_MAX) { dx = dx/d*JOY_MAX; dy = dy/d*JOY_MAX; }
+    joyX = dx / JOY_MAX; joyY = dy / JOY_MAX; updateJoyVisual();
+  };
+  joyBase.addEventListener('pointerdown', e => { e.preventDefault(); joyActiveId = e.pointerId; joyBase.setPointerCapture(e.pointerId); handleJoyMove(e.clientX, e.clientY); });
+  joyBase.addEventListener('pointermove', e => { if (e.pointerId === joyActiveId) { e.preventDefault(); handleJoyMove(e.clientX, e.clientY); } });
+  const endJoy = e => { if (e.pointerId === joyActiveId) { joyActiveId = null; joyX = 0; joyY = 0; updateJoyVisual(); } };
+  joyBase.addEventListener('pointerup', endJoy);
+  joyBase.addEventListener('pointercancel', endJoy);
+
+  // Pure-JS 3D Polygon Rasterizer
+  const canvas = document.getElementById('scene'), ctx = canvas.getContext('2d');
+  let vw = 640, vh = 360, cam = { x:0, y:4.5, z:10.5, yaw:0, pitch:-0.26, fov:460 }, drawList = [];
+  let cosY = 1, sinY = 0, cosP = 1, sinP = 0;
+  const norm3 = v => { const l = Math.hypot(v[0],v[1],v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
+  const lightDir = norm3([0.32, 0.86, 0.39]);
+  function setCamera(ex,ey,ez,tx,ty,tz) {
+    cam.x=ex; cam.y=ey; cam.z=ez;
+    const dx=tx-ex, dy=ty-ey, dz=tz-ez;
+    cam.yaw=Math.atan2(dx,-dz); cam.pitch=Math.atan2(dy, Math.hypot(dx,dz)||0.001);
+    cosY=Math.cos(cam.yaw); sinY=Math.sin(cam.yaw); cosP=Math.cos(cam.pitch); sinP=Math.sin(cam.pitch);
+    cam.fov=Math.min(vw,vh)*1.08;
+  }
+  function projectPt(x,y,z) {
+    const rx=x-cam.x, ry=y-cam.y, rz=z-cam.z;
+    const x1=rx*cosY+rz*sinY, z1=-rx*sinY+rz*cosY;
+    const y2=ry*cosP+z1*sinP, z2=-ry*sinP+z1*cosP;
+    const depth=-z2; if (depth<=0.35) return null;
+    const s=cam.fov/depth;
+    return { x: vw*0.5+x1*s, y: vh*0.5-y2*s, depth, s };
+  }
+  const shade = (rgb,n,em=0) => {
+    const dot=Math.max(0,n[0]*lightDir[0]+n[1]*lightDir[1]+n[2]*lightDir[2]);
+    const k=Math.min(1.25,em+(1-em)*(0.42+dot*0.65));
+    return `rgb(${Math.min(255,Math.round(rgb[0]*k))},${Math.min(255,Math.round(rgb[1]*k))},${Math.min(255,Math.round(rgb[2]*k))})`;
+  };
+  function addQuad(v0,v1,v2,v3,rgb,em=0,al=1,stroke=null) {
+    const p0=projectPt(...v0),p1=projectPt(...v1),p2=projectPt(...v2),p3=projectPt(...v3);
+    if (!p0||!p1||!p2||!p3) return;
+    const ux=v1[0]-v0[0],uy=v1[1]-v0[1],uz=v1[2]-v0[2],vx=v3[0]-v0[0],vy=v3[1]-v0[1],vz=v3[2]-v0[2];
+    const n=norm3([uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx]);
+    drawList.push({ depth:(p0.depth+p1.depth+p2.depth+p3.depth)*0.25, pts:[p0,p1,p2,p3], fill:shade(rgb,n,em), alpha:al, stroke });
+  }
+  function addBox(cx,cy,cz,sx,sy,sz,rgb,yaw=0,em=0,al=1,stroke=null) {
+    const hx=sx*0.5,hy=sy*0.5,hz=sz*0.5,c=Math.cos(yaw),s=Math.sin(yaw);
+    const xf=(lx,ly,lz)=>[cx+lx*c+lz*s, cy+ly, cz-lx*s+lz*c];
+    const v000=xf(-hx,-hy,-hz),v100=xf(hx,-hy,-hz),v110=xf(hx,hy,-hz),v010=xf(-hx,hy,-hz);
+    const v001=xf(-hx,-hy,hz),v101=xf(hx,-hy,hz),v111=xf(hx,hy,hz),v011=xf(-hx,hy,hz);
+    addQuad(v001,v101,v111,v011,rgb,em,al,stroke);
+    addQuad(v100,v000,v010,v110,rgb,em,al,stroke);
+    addQuad(v011,v111,v110,v010,rgb,em,al,stroke);
+    addQuad(v000,v100,v101,v001,rgb,em,al,stroke);
+    addQuad(v101,v100,v110,v111,rgb,em,al,stroke);
+    addQuad(v000,v001,v011,v010,rgb,em,al,stroke);
+  }
+  const addGlow = (x,y,z,rad,col,al=1) => { const p=projectPt(x,y,z); if (p) drawList.push({depth:p.depth,type:'glow',x:p.x,y:p.y,r:Math.max(2,rad*p.s),fill:col,alpha:al}); };
+  const addBeam = (x1,y1,z1,x2,y2,z2,w,col) => { const p1=projectPt(x1,y1,z1),p2=projectPt(x2,y2,z2); if (p1&&p2) drawList.push({depth:(p1.depth+p2.depth)*0.5,type:'line',x1:p1.x,y1:p1.y,x2:p2.x,y2:p2.y,w:Math.max(3,w*(p1.s+p2.s)*0.5),fill:col,alpha:0.96}); };
+
+  const HC = [[168,34,40],[28,118,66],[36,86,168],[214,172,42]];
+  function buildStadium3D() {
+    addBox(0,-0.5,0,26,0.5,28,[34,42,38],0,0.08);
+    for (let ix=-3;ix<3;ix++) for (let iz=-3;iz<3;iz++) {
+      const l=(ix+iz)%2===0;
+      addBox(ix*2.1+1.05,-0.14,iz*2.5+1.25,2.06,0.28,2.46,l?[56,56,74]:[42,43,58],0,0.06,1,'rgba(240,201,109,0.12)');
+    }
+    addBox(0,0.02,-ARENA_Z,ARENA_X*2+0.3,0.12,0.24,[212,172,68],0,0.26);
+    addBox(0,0.02, ARENA_Z,ARENA_X*2+0.3,0.12,0.24,[212,172,68],0,0.26);
+    addBox(-ARENA_X,0.02,0,0.24,0.12,ARENA_Z*2+0.3,[212,172,68],0,0.26);
+    addBox( ARENA_X,0.02,0,0.24,0.12,ARENA_Z*2+0.3,[212,172,68],0,0.26);
+    addBox(0,0.025,0,ARENA_X*1.92,0.04,0.18,[238,198,88],0,0.42);
+    addBox(0,0.03,0,2.2,0.04,2.2,[195,152,54],0,0.32,0.9);
+    for (let s=0;s<3;s++) {
+      const h=0.8+s*0.95, dx=ARENA_X+1.4+s*1.35, dz=ARENA_Z+1.4+s*1.35;
+      addBox(-dx,h*0.5,0,1.3,h,ARENA_Z*2+2.6,[52,50,62],0,0.06);
+      addBox( dx,h*0.5,0,1.3,h,ARENA_Z*2+2.6,[52,50,62],0,0.06);
+      addBox(0,h*0.5,-dz,ARENA_X*2+5.2,h,1.3,[48,46,58],0,0.06);
+      addBox(-dx+0.1,h+0.08,0,0.9,0.16,ARENA_Z*2+1.2,HC[s%2===0?0:2],0,0.18);
+      addBox( dx-0.1,h+0.08,0,0.9,0.16,ARENA_Z*2+1.2,HC[s%2===0?1:3],0,0.18);
+      addBox(0,h+0.08,-dz+0.1,ARENA_X*2+2.8,0.16,0.9,HC[(s+1)%4],0,0.18);
+    }
+    [[-ARENA_X-1.1,-ARENA_Z-1.1,0],[ARENA_X+1.1,-ARENA_Z-1.1,1],[-ARENA_X-1.1,ARENA_Z+1.1,2],[ARENA_X+1.1,ARENA_Z+1.1,3]].forEach(([tx,tz,hi])=>{
+      addBox(tx,2.8,tz,1.45,5.6,1.45,[62,58,72],0,0.05);
+      addBox(tx,5.8,tz,1.75,0.5,1.75,[76,70,86],0,0.08);
+      addBox(tx,7.2,tz,0.12,2.8,0.12,[196,162,86],0,0.18);
+      addBox(tx+(tx<0?0.65:-0.65),7.6,tz+Math.sin(globalTime*3.2+hi)*0.2,1.2,1.8,0.1,HC[hi],0,0.35);
+      addGlow(tx,6.3,tz,0.72*(0.85+Math.sin(globalTime*11+hi*2)*0.16),'rgba(255,175,58,0.95)',0.9);
+    });
+    for (const c of candles) {
+      const cy=c.y+Math.sin(globalTime*c.spd+c.phase)*0.22;
+      addBox(c.x,cy,c.z,0.12,0.52,0.12,[242,236,214],0,0.45);
+      addGlow(c.x,cy+0.35,c.z,0.26,'rgba(255,224,110,0.95)',0.95);
+    }
+  }
+
+  function buildWizard3D(f) {
+    const c=f.char, wob=f.dance>0?Math.sin(globalTime*18)*0.24:0;
+    const moving=Math.hypot(f.vx,f.vz)>0.35, sl=moving?Math.sin(f.walkPhase)*0.24:0;
+    const bob=moving?Math.abs(Math.sin(f.walkPhase))*0.09:Math.sin(globalTime*2.8+f.side)*0.03;
+    const wx=f.x+wob, wz=f.z, yaw=f.yaw, em=f.hitFlash>0?0.65:0.06;
+    const cm=b=>f.hitFlash>0?[255,255,255]:b;
+    const cyr=Math.cos(yaw), syr=Math.sin(yaw), fp=f.fallProg||0;
+    const loc=(lx,ly,lz)=>{
+      const tly=ly*Math.cos(fp*1.48)-lz*Math.sin(fp*1.48)*0.25;
+      const tlz=lz*Math.cos(fp*1.48)-ly*Math.sin(fp*1.48);
+      return [wx+lx*cyr+tlz*syr, Math.max(0.14,tly+bob*(1-fp)), wz-lx*syr+tlz*cyr];
+    };
+    addBox(wx,0.04,wz,0.92+fp*0.5,0.02,0.92+fp*1.3,[8,10,18],yaw,0,0.52);
+    const [lx1,ly1,lz1]=loc(-0.18,0.38,sl), [lx2,ly2,lz2]=loc(0.18,0.38,-sl);
+    addBox(lx1,ly1,lz1,0.26,fp>0.5?0.28:0.76,fp>0.5?0.76:0.28,cm([26,26,36]),yaw,em);
+    addBox(lx2,ly2,lz2,0.26,fp>0.5?0.28:0.76,fp>0.5?0.76:0.28,cm([26,26,36]),yaw,em);
+    const [r1x,r1y,r1z]=loc(0,0.88,0), [r2x,r2y,r2z]=loc(0,1.38,0);
+    addBox(r1x,r1y,r1z,0.76,fp>0.5?0.42:0.72,fp>0.5?0.72:0.52,cm(c.robe),yaw,em);
+    addBox(r2x,r2y,r2z,0.72,fp>0.5?0.40:0.64,fp>0.5?0.64:0.44,cm(c.robe),yaw,em);
+    const [sx,sy,sz]=loc(0,1.34,0.24), [cx,cy,cz]=loc(0,1.05,-0.28);
+    addBox(sx,sy,sz,0.22,fp>0.5?0.12:0.62,fp>0.5?0.62:0.08,cm(c.accent),yaw,em+0.08);
+    addBox(cx,cy,cz,0.68,fp>0.5?0.10:1.15,fp>0.5?1.15:0.09,cm(c.robe),yaw,em);
+    const [scx,scy,scz]=loc(0,1.72,0), [hdx,hdy,hdz]=loc(0,2.04,0);
+    addBox(scx,scy,scz,0.60,0.16,0.50,cm(c.scarf),yaw,em+0.12);
+    addBox(hdx,hdy,hdz,0.54,0.54,0.54,cm(c.skin),yaw,em);
+    if (!c.bald) {
+      const [hx,hy,hz]=loc(0,2.26,-0.02), [bx,by,bz]=loc(0,2.06,-0.22);
+      addBox(hx,hy,hz,0.58,0.22,0.58,c.hair,yaw,0.04); addBox(bx,by,bz,0.56,0.44,0.16,c.hair,yaw,0.04);
+    }
+    if (c.hat) {
+      const [t1x,t1y,t1z]=loc(0,2.34,0), [t2x,t2y,t2z]=loc(0,2.66,0);
+      addBox(t1x,t1y,t1z,0.92,0.10,0.92,c.robe,yaw,0.05); addBox(t2x,t2y,t2z,0.50,0.56,0.50,c.robe,yaw,0.05);
+    }
+    if (c.beard) { const [bx,by,bz]=loc(0,1.74,0.28); addBox(bx,by,bz,0.36,0.52,0.14,c.hair,yaw,0.06); }
+    const ec=c.redEyes?[255,36,36]:[18,20,28], [e1x,e1y,e1z]=loc(-0.12,2.06,0.28), [e2x,e2y,e2z]=loc(0.12,2.06,0.28);
+    addBox(e1x,e1y,e1z,0.09,0.09,0.04,ec,yaw,c.redEyes?0.95:0); addBox(e2x,e2y,e2z,0.09,0.09,0.04,ec,yaw,c.redEyes?0.95:0);
+    const cf=f.castAnim>0?Math.sin(f.castAnim*Math.PI)*0.28:0;
+    const [laX,laY,laZ]=loc(-0.48,1.36,-sl*0.5), [raX,raY,raZ]=loc(0.48,1.46,0.28+cf), [wX,wY,wZ]=loc(0.48,1.50,0.80+cf);
+    addBox(laX,laY,laZ,0.20,0.58,0.20,cm(c.robe),yaw,em);
+    addBox(raX,raY,raZ,0.20,0.20,0.56,cm(c.robe),yaw,em);
+    addBox(wX,wY,wZ,0.07,0.07,0.72,c.wandCol,yaw,0.18);
+    if (f.castAnim>0.12) { const [tx,ty,tz]=loc(0.48,1.52,1.18+cf); addGlow(tx,ty,tz,0.42,'rgba(255,240,140,0.95)',0.95); }
+    if (f.shield>0) addBox(wx,1.35+bob,wz,1.55,2.65,1.55,[89,199,255],yaw,0.82,0.28,'rgba(180,240,255,0.85)');
+    if (f.dot>0) addGlow(wx,1.2+Math.sin(globalTime*8)*0.25,wz,0.72,'rgba(70,240,120,0.55)',0.5);
+  }
+
+  function render3D() {
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    vw=STAGE_W; vh=STAGE_H;
+    if (canvas.width!==Math.floor(vw*dpr)||canvas.height!==Math.floor(vh*dpr)) { canvas.width=Math.floor(vw*dpr); canvas.height=Math.floor(vh*dpr); }
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const sky=ctx.createLinearGradient(0,0,0,vh); sky.addColorStop(0,'#070b1a'); sky.addColorStop(0.42,'#131d38'); sky.addColorStop(1,'#090c17');
+    ctx.fillStyle=sky; ctx.fillRect(0,0,vw,vh);
+    const sx=(Math.random()-0.5)*camShake, sy=(Math.random()-0.5)*camShake;
+    if (gamePhase==='select') { const a=globalTime*0.3; setCamera(Math.sin(a)*12.2,5.2,Math.cos(a)*12.2,0,1.2,0); }
+    else if (gamePhase==='clash'&&clashState) {
+      const dx=enemy.x-player.x, dz=enemy.z-player.z, d=Math.hypot(dx,dz)||1, sX=-dz/d, sZ=dx/d;
+      const t=clashState.pos/100, mx=player.x+dx*t, mz=player.z+dz*t, midX=(player.x+enemy.x)*0.5, midZ=(player.z+enemy.z)*0.5;
+      setCamera(midX+sX*9.2+sx,3.6+sy,midZ+sZ*9.2,mx*0.4+midX*0.6,1.45,mz*0.4+midZ*0.6);
+    } else if (gamePhase==='ko'&&koState) {
+      const l=koState.loser, a=globalTime*1.1;
+      setCamera(l.x+Math.sin(a)*5.2+sx,2.8+sy,l.z+Math.cos(a)*5.2,l.x,0.95,l.z);
+    } else {
+      const dx=enemy.x-player.x, dz=enemy.z-player.z, d=Math.hypot(dx,dz)||1;
+      setCamera(player.x-(dx/d)*5.8+sx,4.1+sy,player.z-(dz/d)*5.8,player.x*0.35+enemy.x*0.65,1.45,player.z*0.35+enemy.z*0.65);
+    }
+    drawList=[]; buildStadium3D(); buildWizard3D(enemy); buildWizard3D(player);
+    for (const pr of projectiles) { addBeam(pr.x-pr.vx*0.08,1.48,pr.z-pr.vz*0.08,pr.x,1.48,pr.z,0.24,pr.spell.hex); addGlow(pr.x,1.48,pr.z,0.44,pr.spell.hex,0.96); }
+    if (clashState) {
+      const t=clashState.pos/100, mx=player.x+(enemy.x-player.x)*t, mz=player.z+(enemy.z-player.z)*t;
+      addBeam(player.x,1.5,player.z,mx,1.5,mz,0.42,clashState.pSpell.hex);
+      addBeam(enemy.x,1.5,enemy.z,mx,1.5,mz,0.42,clashState.eSpell.hex);
+      addBeam(player.x,1.5,player.z,mx,1.5,mz,0.16,'#ffffff');
+      addBeam(enemy.x,1.5,enemy.z,mx,1.5,mz,0.16,'#ffffff');
+      const p=1+Math.sin(globalTime*30)*0.25;
+      addGlow(mx,1.5,mz,1.45*p,'rgba(255,224,96,0.98)',0.98); addGlow(mx,1.5,mz,0.78*p,'#ffffff',1);
+    }
+    for (const pt of particles) addGlow(pt.x,pt.y,pt.z,pt.size,pt.hex,Math.max(0,pt.life/pt.maxLife));
+    drawList.sort((a,b)=>b.depth-a.depth);
+    for (const it of drawList) {
+      ctx.globalAlpha=it.alpha!==undefined?it.alpha:1;
+      if (it.type==='glow') {
+        const g=ctx.createRadialGradient(it.x,it.y,it.r*0.08,it.x,it.y,it.r);
+        g.addColorStop(0,'#fff'); g.addColorStop(0.35,it.fill); g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=g; ctx.beginPath(); ctx.arc(it.x,it.y,it.r,0,Math.PI*2); ctx.fill();
+      } else if (it.type==='line') {
+        ctx.strokeStyle=it.fill; ctx.lineWidth=it.w; ctx.lineCap='round';
+        ctx.beginPath(); ctx.moveTo(it.x1,it.y1); ctx.lineTo(it.x2,it.y2); ctx.stroke();
+      } else {
+        ctx.fillStyle=it.fill; ctx.beginPath();
+        ctx.moveTo(it.pts[0].x,it.pts[0].y); ctx.lineTo(it.pts[1].x,it.pts[1].y);
+        ctx.lineTo(it.pts[2].x,it.pts[2].y); ctx.lineTo(it.pts[3].x,it.pts[3].y);
+        ctx.closePath(); ctx.fill();
+        if (it.stroke) { ctx.strokeStyle=it.stroke; ctx.lineWidth=1; ctx.stroke(); }
+      }
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function spawnBurst(x,y,z,hex,cnt=14,spd=4.2) {
+    for (let i=0;i<cnt;i++) {
+      const a=Math.random()*Math.PI*2, e=(Math.random()-0.3)*Math.PI, sp=spd*(0.35+Math.random()*0.75);
+      particles.push({x,y,z,vx:Math.cos(a)*Math.cos(e)*sp,vy:Math.sin(e)*sp+1.4,vz:Math.sin(a)*Math.cos(e)*sp,life:0.4+Math.random()*0.4,maxLife:0.8,size:0.18+Math.random()*0.16,hex});
+    }
+  }
+  let calloutTimer=null;
+  function showCallout(text,sub,hex='#f0c96d') {
+    const el=document.getElementById('spell-callout'), subEl=document.getElementById('sub-callout');
+    el.textContent=text; el.style.color=hex; subEl.textContent=sub||''; el.classList.add('show');
+    clearTimeout(calloutTimer); calloutTimer=setTimeout(()=>{el.classList.remove('show');subEl.textContent='';},1050);
+  }
+  const clampX=x=>Math.max(-ARENA_X+0.65,Math.min(ARENA_X-0.65,x));
+  const clampZ=z=>Math.max(-ARENA_Z+0.65,Math.min(ARENA_Z-0.65,z));
+
+  function castSpell(caster, idx) {
+    if (gamePhase!=='battle'||caster.stun>0) return false;
+    const sp=SPELLS[caster.char.spells[idx]]; if (!sp||caster.cds[idx]>0||caster.mp<sp.cost) return false;
+    caster.mp-=sp.cost; caster.cds[idx]=sp.cd; caster.castAnim=1.0;
+    const target=caster.side<0?enemy:player, isP=caster.side<0;
+    if (isP&&hellActive) { hellBrain.spellsSeen++; if (sp.kind==='shield') hellBrain.shieldsUsed++; }
+    showCallout(`${sp.kr}!`,isP?sp.en:`상대 · ${sp.en}`,sp.hex); sfxSpell(sp.kind);
+    if (sp.kind==='shield') { caster.shield=sp.shieldDur; spawnBurst(caster.x,1.4,caster.z,sp.hex,12,3.2); return true; }
+    if (sp.kind==='dispel') { caster.dot=0; caster.dance=0; caster.stun=0; caster.mp=Math.min(caster.maxMp,caster.mp+sp.manaGain); target.shield=0; spawnBurst(caster.x,1.4,caster.z,sp.hex,16,4); return true; }
+    if (sp.kind==='heal') { caster.hp=Math.min(caster.maxHp,caster.hp+sp.heal); caster.dot=0; caster.dance=0; spawnBurst(caster.x,1.4,caster.z,sp.hex,14,3.8); }
+    let ax=target.x, az=target.z;
+    if (!isP&&hellActive) {
+      const tHit=Math.hypot(target.x-caster.x,target.z-caster.z)/Math.max(1,sp.speed);
+      const norm=Math.min(1,hellBrain.learn/5.0), lead=0.5+norm*1.05;
+      ax+=target.vx*tHit*lead*0.9; az+=target.vz*tHit*lead*0.9;
+      const tot=hellBrain.moveLeft+hellBrain.moveRight;
+      if (tot>20) ax+=((hellBrain.moveRight-hellBrain.moveLeft)/tot)*1.35*norm;
+    }
+    const dx=ax-caster.x, dz=az-caster.z, d=Math.hypot(dx,dz)||1;
+    const ox=caster.x+(dx/d)*0.9, oz=caster.z+(dz/d)*0.9;
+    const vx=(dx/d)*sp.speed, vz=(dz/d)*sp.speed;
+    projectiles.push({from:caster.side,x:ox,z:oz,vx,vz,spell:sp,life:2.2});
+    spawnBurst(ox,1.5,oz,sp.hex,8,2.5);
+    if (playMode==='multi' && isP && multiRoom) {
+      multiOutEvents.push({ type:'cast', spell:sp.id, x:ox, z:oz, vx, vz });
+    }
+    return true;
+  }
+
+  function applyHit(victim, sp, reflected=false) {
+    const isP=victim.side<0, att=isP?enemy:player;
+    if (victim.shield>0&&!reflected) {
+      victim.shield=Math.max(0,victim.shield-0.9); showCallout('프로테고 막기!','주문 반사!','#67ceff'); tone(720,1200,0.2,'sine',0.12);
+      const dx=att.x-victim.x, dz=att.z-victim.z, d=Math.hypot(dx,dz)||1;
+      projectiles.push({from:victim.side,x:victim.x+(dx/d)*0.9,z:victim.z+(dz/d)*0.9,vx:(dx/d)*sp.speed,vz:(dz/d)*sp.speed,spell:{...sp,dmg:Math.round(sp.dmg*0.55),hex:'#67ceff'},life:1.8,reflected:true});
+      return;
+    }
+    const dmg=sp.dmg||0; victim.hp=Math.max(0,victim.hp-dmg); victim.hitFlash=0.25;
+    camShake=Math.min(0.5,camShake+(dmg>=25?0.36:0.18)); if (!isP) playerDmgDealt+=dmg;
+    if (sp.stun) victim.stun=Math.max(victim.stun,sp.stun);
+    if (sp.dance) victim.dance=Math.max(victim.dance,sp.dance);
+    if (sp.dot) victim.dot=Math.max(victim.dot,sp.dot);
+    if (sp.knock) { const dx=victim.x-att.x,dz=victim.z-att.z,d=Math.hypot(dx,dz)||1; victim.x=clampX(victim.x+(dx/d)*sp.knock); victim.z=clampZ(victim.z+(dz/d)*sp.knock); }
+    spawnBurst(victim.x,1.4,victim.z,sp.hex,dmg>=25?24:14,4.8); sfxHit(dmg>=25);
+    if (victim.hp<=0) startKO(victim,!isP);
+  }
+  function startKO(loser, playerWon) {
+    gamePhase='ko'; clashState=null; projectiles=[]; koState={loser,playerWon,timer:1.55};
+    document.getElementById('clash-panel').classList.add('hidden');
+    showCallout('쓰러졌다!',`${loser.char.name} 녹아웃!`,'#ffd65c');
+    spawnBurst(loser.x,1.4,loser.z,'#ffe378',28,5.8); camShake=0.48; tone(220,62,0.55,'sawtooth',0.16);
+  }
+  function resolveClash(playerWon) {
+    const pSp=clashState?clashState.pSpell:SPELLS.expelliarmus, eSp=clashState?clashState.eSpell:SPELLS.stupefy;
+    clashState=null; document.getElementById('clash-panel').classList.add('hidden'); gamePhase='battle';
+    if (playerWon) { showCallout('격돌 승리!','상대에게 강한 충격!','#ffd65c'); spawnBurst(enemy.x,1.5,enemy.z,'#ffd65c',30,6); applyHit(enemy,{...SPELLS.expelliarmus,dmg:Math.max(28,pSp.dmg+12),knock:1.6},true); }
+    else { showCallout('격돌 패배!','강력한 반격에 밀렸어요!','#ff5959'); spawnBurst(player.x,1.5,player.z,'#ff5959',24,5.5); applyHit(player,{...SPELLS.stupefy,dmg:Math.max(20,eSp.dmg+6),knock:1.2},true); }
+  }
+
+  function finishDuel(playerWon) {
+    gamePhase='result'; clashState=null;
+    document.getElementById('clash-panel').classList.add('hidden');
+    document.getElementById('battle-screen').classList.add('hidden');
+    document.getElementById('result-screen').classList.remove('hidden');
+    const rematchBtn=document.getElementById('btn-rematch'), changeBtn=document.getElementById('btn-change-char'), ub=document.getElementById('unlock-banner');
+    ub.classList.add('hidden');
+    const showUnlocks=(list)=>{
+      if (list&&list.length>0) { ub.textContent=`🎉 새 캐릭터 해금: ${list.map(c=>`${c.icon} ${c.name}`).join(', ')}!`; ub.classList.remove('hidden'); }
+    };
+
+    if (playMode==='multi') {
+      changeBtn.classList.remove('hidden'); changeBtn.textContent='로비로'; rematchBtn.classList.add('hidden');
+      if (multiRoom && !multiReportedWin) {
+        multiReportedWin = true;
+        const winSide = playerWon ? multiRoom.my_side : (multiRoom.my_side==='p1'?'p2':'p1');
+        apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, winner_side: winSide, since_seq: multiLastSeq }).then(r => {
+          if (r && r.ok && r.account) {
+            currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI();
+          }
+        }).catch(() => {});
+      }
+      stopMultiLoops();
+      if (playerWon) {
+        document.getElementById('result-title').textContent='🏆 멀티 승리!';
+        document.getElementById('result-sub').textContent='실시간 대결에서 이겼어요! 승리 +50 반영!';
+        document.getElementById('res-streak').textContent='+50승';
+        document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
+        sfxWin();
+      } else {
+        document.getElementById('result-title').textContent='😵 멀티 패배';
+        document.getElementById('result-sub').textContent='아쉽게 졌어요! 승리 -10 차감 (최소 0승)';
+        document.getElementById('res-streak').textContent='-10승';
+        document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
+        sfxLose();
+      }
+      refreshStatsPill(); return;
+    }
+    rematchBtn.classList.remove('hidden');
+    if (hellActive) {
+      const rNow=hellBrain.round, pct=Math.round(hellBrain.learn*100);
+      if (!playerWon) {
+        winStreak=0; storeSet('hp3d_streak',0);
+        const bh=Math.max(parseInt(storeGet('hp3d_hell_best','0'),10)||0, rNow-1); storeSet('hp3d_hell_best',bh);
+        document.getElementById('result-title').textContent='💀 GAME OVER';
+        document.getElementById('result-sub').textContent=`헬 ${rNow}/10판에서 탈락! (클리어 ${rNow-1}연승 · 최고 ${bh}승)`;
+        document.getElementById('res-streak').textContent=`${rNow}/10 도달`;
+        document.getElementById('res-dmg').textContent=`학습 ${pct}%`;
+        rematchBtn.textContent='🔥 1/10판 재도전'; changeBtn.classList.remove('hidden');
+        document.getElementById('btn-back').classList.remove('hidden'); hellBrain=freshBrain(); sfxLose();
+      } else if (rNow<10) {
+        const rw=grantVictoryReward('hell',0); hellBrain.wins=rNow; hellBrain.round++; hellBrain.learn=Math.min(5.0,hellBrain.learn+0.5);
+        const np=Math.round(hellBrain.learn*100); storeSet('hp3d_hell_best',Math.max(parseInt(storeGet('hp3d_hell_best','0'),10)||0,rNow));
+        document.getElementById('result-title').textContent=`🔥 ${rNow}/10 돌파!`;
+        document.getElementById('result-sub').textContent=`+${rw.gainedWins}승 (${rw.cur}/${rw.need}승) | 학습 ${pct}% → ${np}%`;
+        document.getElementById('res-streak').textContent=`+${rw.gainedWins}승`; document.getElementById('res-dmg').textContent=`학습 ${np}%`;
+        rematchBtn.textContent=`⚡ 다음 판 (${hellBrain.round}/10)`; changeBtn.classList.add('hidden');
+        document.getElementById('btn-back').classList.add('hidden'); showUnlocks(rw.newlyUnlocked); sfxWin();
+      } else {
+        const rw=grantVictoryReward('hell',100); winStreak++; if (winStreak>bestStreak) bestStreak=winStreak;
+        storeSet('hp3d_streak',winStreak); storeSet('hp3d_best_streak',bestStreak); storeSet('hp3d_hell_best',10);
+        document.getElementById('result-title').textContent='👑 헬 10연승 정복!';
+        document.getElementById('result-sub').textContent=`500% AI 격파! +${rw.gainedWins}승 (${rw.cur}/${rw.need}승)`;
+        document.getElementById('res-streak').textContent=`+${rw.gainedWins}승`; document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
+        rematchBtn.textContent='🔥 헬 재정복'; changeBtn.classList.remove('hidden');
+        document.getElementById('btn-back').classList.remove('hidden'); showUnlocks(rw.newlyUnlocked); hellBrain=freshBrain(); sfxWin();
+      }
+      refreshStatsPill(); return;
+    }
+
+    changeBtn.classList.remove('hidden'); rematchBtn.textContent='🔁 한 판 더!';
+    if (playerWon) {
+      const rw=grantVictoryReward(difficulty,0); winStreak++; if (winStreak>bestStreak) bestStreak=winStreak;
+      storeSet('hp3d_streak',winStreak); storeSet('hp3d_best_streak',bestStreak);
+      document.getElementById('result-title').textContent=rw.leveledUp?`🎉 Lv.${rw.newLv} 달성!`:'🏆 승리!';
+      document.getElementById('result-sub').textContent=`+${rw.gainedWins}승 (${rw.cur}/${rw.need}승)`;
+      document.getElementById('res-streak').textContent=`+${rw.gainedWins}승`; document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
+      showUnlocks(rw.newlyUnlocked); sfxWin();
+    } else {
+      winStreak=0; storeSet('hp3d_streak',0);
+      document.getElementById('result-title').textContent='😵 아쉽게 패배';
+      document.getElementById('result-sub').textContent='조이스틱으로 피하고 프로테고로 반격해 보세요!';
+      document.getElementById('res-streak').textContent='0연승'; document.getElementById('res-dmg').textContent=`피해 ${playerDmgDealt}`; sfxLose();
+    }
+    refreshStatsPill();
+  }
+
+  let lastT=performance.now();
+  function tick(now) {
+    const dt=Math.min(0.05,(now-lastT)/1000); lastT=now; globalTime+=dt; camShake=Math.max(0,camShake-dt*1.4);
+    if (gamePhase==='battle') {
+      let mx=joyX, my=joyY;
+      if (keys.ArrowLeft||keys.KeyA) mx-=1; if (keys.ArrowRight||keys.KeyD) mx+=1;
+      if (keys.ArrowUp||keys.KeyW) my-=1; if (keys.ArrowDown||keys.KeyS) my+=1;
+      const ml=Math.hypot(mx,my); if (ml>1){mx/=ml;my/=ml;}
+      if (player.stun<=0) {
+        const dx=enemy.x-player.x, dz=enemy.z-player.z, d=Math.hypot(dx,dz)||1, fx=dx/d, fz=dz/d, rx=-fz, rz=fx;
+        player.vx=(rx*mx-fx*my)*5.4; player.vz=(rz*mx-fz*my)*5.4;
+        player.x=clampX(player.x+player.vx*dt); player.z=clampZ(player.z+player.vz*dt);
+        if (hellActive&&ml>0.15) { if (mx<-0.2) hellBrain.moveLeft++; else if (mx>0.2) hellBrain.moveRight++; if (my<-0.2) hellBrain.moveFwd++; else if (my>0.2) hellBrain.moveBack++; }
+      } else { player.vx=0; player.vz=0; }
+      updFighter(player,enemy,dt); updFighter(enemy,player,dt); if (playMode!=='multi') updAI(dt); updProj(dt); updHUD();
+    } else if (gamePhase==='clash'&&clashState) {
+      if (clashState.pos>=96) resolveClash(true);
+      else {
+        const push=difficulty==='hell'?(25+Math.min(1,hellBrain.learn/5.0)*25):difficulty==='hard'?20:difficulty==='easy'?11:14;
+        clashState.pos=Math.max(0,Math.min(100,clashState.pos-push*dt));
+        if (Math.random()<0.75) { const t=clashState.pos/100; spawnBurst(player.x+(enemy.x-player.x)*t,1.5,player.z+(enemy.z-player.z)*t,Math.random()<0.5?'#ffe378':'#fff',1,3.8); }
+        if (clashState.pos<=0) resolveClash(false);
+      }
+    } else if (gamePhase==='ko'&&koState) {
+      koState.timer-=dt; koState.loser.fallProg=Math.min(1,koState.loser.fallProg+dt*1.45);
+      if (koState.timer<=0) { const w=koState.playerWon; koState=null; finishDuel(w); }
+    }
+    for (let i=particles.length-1;i>=0;i--) { const p=particles[i]; p.life-=dt; if (p.life<=0) particles.splice(i,1); else { p.x+=p.vx*dt; p.y+=p.vy*dt; p.z+=p.vz*dt; p.vy-=5*dt; } }
+    render3D(); requestAnimationFrame(tick);
+  }
+  function updFighter(f,o,dt) {
+    f.mp=Math.min(f.maxMp,f.mp+f.char.manaRegen*dt); f.shield=Math.max(0,f.shield-dt); f.stun=Math.max(0,f.stun-dt);
+    f.dance=Math.max(0,f.dance-dt); f.castAnim=Math.max(0,f.castAnim-dt*2.2); f.hitFlash=Math.max(0,f.hitFlash-dt);
+    for (let i=0;i<4;i++) f.cds[i]=Math.max(0,f.cds[i]-dt);
+    f.yaw=Math.atan2(o.x-f.x,o.z-f.z); if (Math.hypot(f.vx,f.vz)>0.3) f.walkPhase+=dt*11;
+    if (f.dot>0) { f.dot=Math.max(0,f.dot-dt*4.5); f.dotTick+=dt; if (f.dotTick>=0.65){f.dotTick=0;f.hp=Math.max(1,f.hp-3);} }
+  }
+  function updAI(dt) {
+    if (enemy.stun>0) { enemy.vx=0; enemy.vz=0; return; }
+    const isH=difficulty==='hell', L=isH?Math.min(1,hellBrain.learn/5.0):0;
+    let dvx=0, dvz=0;
+    if (isH) for (const pr of projectiles) if (pr.from<0) {
+      const dist=Math.hypot(pr.x-enemy.x,pr.z-enemy.z);
+      if (dist<4.6+L*2.2) {
+        const pl=Math.hypot(pr.vx,pr.vz)||1, px=-pr.vz/pl, pz=pr.vx/pl;
+        const dir=((enemy.x-pr.x)*px+(enemy.z-pr.z)*pz)>=0?1:-1;
+        dvx+=px*dir*(5.2+L*3); dvz+=pz*dir*(5.2+L*3);
+        const si=enemy.char.spells.indexOf('protego');
+        if (dist<3&&si>=0&&enemy.cds[si]<=0&&enemy.mp>=18&&enemy.shield<=0&&Math.random()<(0.35+L*0.55)*dt*12) castSpell(enemy,si);
+      }
+    }
+    enemy.aiMoveTimer-=dt;
+    if (enemy.aiMoveTimer<=0) { enemy.aiMoveTimer=isH?(0.36+(1-L)*0.35):(0.8+Math.random()*1.1); enemy.aiMoveX=(Math.random()-0.5)*6.5; enemy.aiMoveZ=(Math.random()-0.5)*5; }
+    const spd=isH?(4.7+L*3.4):(difficulty==='hard'?3.8:difficulty==='easy'?2.1:3.0);
+    enemy.vx=dvx||enemy.aiMoveX*(spd/3.5); enemy.vz=dvz||enemy.aiMoveZ*(spd/3.5);
+    enemy.x=clampX(enemy.x+enemy.vx*dt); enemy.z=clampZ(enemy.z+enemy.vz*dt);
+    enemy.aiTimer-=dt;
+    if (enemy.aiTimer<=0) {
+      enemy.aiTimer=(isH?Math.max(0.32,0.78-L*0.46):(difficulty==='hard'?1.1:difficulty==='easy'?2.2:1.55))+Math.random()*(isH?0.22:0.85);
+      const rdy=[]; for (let i=0;i<4;i++) { const s=SPELLS[enemy.char.spells[i]]; if (s&&enemy.cds[i]<=0&&enemy.mp>=s.cost&&!(s.kind==='shield'&&enemy.shield>0)) rdy.push(i); }
+      if (rdy.length) {
+        let pk=rdy[Math.floor(Math.random()*rdy.length)];
+        if (isH) {
+          const fi=enemy.char.spells.indexOf('finite');
+          if (player.shield>0&&rdy.includes(fi)&&Math.random()<0.5+L*0.45) pk=fi;
+          else if (player.stun>0||Math.random()<0.35+L*0.55) pk=rdy.reduce((b,i)=>(SPELLS[enemy.char.spells[i]].dmg||0)>(SPELLS[enemy.char.spells[b]].dmg||0)?i:b,rdy[0]);
+        }
+        castSpell(enemy,pk);
+      }
+    }
+  }
+  function updProj(dt) {
+    for (let i=projectiles.length-1;i>=0;i--) {
+      const pr=projectiles[i]; pr.life-=dt; pr.x+=pr.vx*dt; pr.z+=pr.vz*dt;
+      if (Math.random()<0.65) particles.push({x:pr.x,y:1.48,z:pr.z,vx:(Math.random()-0.5)*0.7,vy:(Math.random()-0.5)*0.7,vz:(Math.random()-0.5)*0.7,life:0.22,maxLife:0.22,size:0.14,hex:pr.spell.hex});
+      if (pr.life<=0||Math.abs(pr.x)>ARENA_X+2||Math.abs(pr.z)>ARENA_Z+2) { projectiles.splice(i,1); continue; }
+      if (pr.spell.clash) {
+        let hit=false;
+        for (let j=i-1;j>=0;j--) {
+          const o=projectiles[j];
+          if (o.from!==pr.from&&o.spell.clash&&Math.hypot(o.x-pr.x,o.z-pr.z)<1.35) {
+            const pSp=pr.from<0?pr.spell:o.spell, eSp=pr.from<0?o.spell:pr.spell;
+            projectiles=[]; gamePhase='clash'; clashState={pos:50,pSpell:pSp,eSpell:eSp};
+            document.getElementById('clash-panel').classList.remove('hidden');
+            showCallout('프리오리 인칸타템!','연타해서 밀어내세요!','#ffe275'); sfxClash(); hit=true; break;
+          }
+        }
+        if (hit) return;
+      }
+      const tgt=pr.from<0?enemy:player;
+      if (Math.hypot(pr.x-tgt.x,pr.z-tgt.z)<0.95) { const sp=pr.spell, rf=!!pr.reflected; projectiles.splice(i,1); applyHit(tgt,sp,rf); if (gamePhase!=='battle') return; }
+    }
+  }
+
+  // UI
+  function refreshStatsPill() {
+    document.getElementById('stat-lvl').textContent=`Lv.${playerLevel}`;
+    document.getElementById('stat-xp').textContent=`${playerXP}/${winsNeeded(playerLevel)}승`;
+    document.getElementById('stat-wins').textContent=totalWins;
+    document.getElementById('stat-best').textContent=bestStreak;
+  }
+  function renderSelectUI() {
+    const pC=getChar(selectedPlayerId), eC=getChar(selectedEnemyId);
+    document.getElementById('lbl-player').textContent=pC.name;
+    document.getElementById('lbl-enemy').textContent=eC.name;
+    document.getElementById('tab-player').classList.toggle('active',pickMode==='player');
+    document.getElementById('tab-enemy').classList.toggle('active',pickMode==='enemy');
+    const grid=document.getElementById('char-grid'); grid.innerHTML='';
+    for (const c of CHARACTERS) {
+      const b=document.createElement('button'); b.type='button';
+      const un=isUnlocked(c), isP=c.id===selectedPlayerId, isE=c.id===selectedEnemyId;
+      b.className='char-card'+(un?'':' locked')+(isP&&isE?' sel-both':isP?' sel-p':isE?' sel-e':'');
+      b.innerHTML=`${un?'':`<span class="lock-badge">🔒Lv.${c.unlockLv}</span>`}<div class="char-swatch" style="background:${c.swatch}">${c.icon}</div><div class="char-name">${c.name}</div><div class="char-sub">${isP&&isE?'나·상대':isP?'나':isE?'상대':un?c.house:`Lv.${c.unlockLv} 해금`}</div>`;
+      b.addEventListener('click',()=>{
+        ensureAudio(); tone(460,620,0.08,'triangle',0.06);
+        if (pickMode==='player') {
+          selectedPlayerId=c.id;
+          if (isOnline && un) storeSet('hp3d_player',c.id);
+          player=mkFighter(c.id,-1);
+          if (playMode==='multi' && multiRoom && un && !multiSelectedReady) {
+            apiFetch('api/multi/select', 'POST', { code: multiRoom.code, char: c.id, ready: false }).catch(() => {});
+          }
+        }
+        else { selectedEnemyId=c.id; storeSet('hp3d_enemy',c.id); enemy=mkFighter(c.id,1); }
+        renderSelectUI();
+      });
+      grid.appendChild(b);
+    }
+    const act=pickMode==='player'?pC:eC, actUn=isUnlocked(act);
+    document.getElementById('info-icon').textContent=act.icon;
+    document.getElementById('info-icon').style.background=act.swatch;
+    document.getElementById('info-name').textContent=act.name;
+    document.getElementById('info-meta').textContent=`${act.house} · ${act.wand}`;
+    const uc=document.getElementById('info-unlock');
+    uc.textContent=actUn?(act.unlockLv===1?'기본':`Lv.${act.unlockLv} 해금`):`🔒 Lv.${act.unlockLv} 필요`;
+    uc.classList.toggle('locked',!actUn);
+    document.getElementById('info-hp').textContent=act.hp;
+    document.getElementById('info-mp').textContent=`${act.manaRegen.toFixed(1)}/초`;
+    document.getElementById('info-trait').textContent=act.trait;
+    document.getElementById('info-pro').textContent=`✅ ${act.pro}`;
+    document.getElementById('info-con').textContent=`⚠️ ${act.con}`;
+    const spBox = document.getElementById('info-spells');
+    spBox.innerHTML = '';
+    if (selectedSpellInfoId && !act.spells.includes(selectedSpellInfoId)) selectedSpellInfoId = null;
+    act.spells.forEach(id => {
+      const sp = SPELLS[id];
+      const tag = document.createElement('button');
+      tag.type = 'button';
+      tag.className = 'spell-tag' + (selectedSpellInfoId === id ? ' active' : '');
+      tag.style.borderColor = `${sp.hex}cc`;
+      tag.textContent = sp.kr;
+      tag.addEventListener('click', () => {
+        ensureAudio(); tone(560, 740, 0.07, 'triangle', 0.05);
+        selectedSpellInfoId = (selectedSpellInfoId === id) ? null : id;
+        renderSelectUI();
+      });
+      spBox.appendChild(tag);
+    });
+    const dBox = document.getElementById('spell-detail-box');
+    if (selectedSpellInfoId && SPELLS[selectedSpellInfoId]) {
+      const sp = SPELLS[selectedSpellInfoId];
+      const extras = [];
+      if (sp.stun) extras.push(`경직 ${sp.stun}초`);
+      if (sp.knock) extras.push(`밀쳐내기`);
+      if (sp.dance) extras.push(`춤 ${sp.dance}초`);
+      if (sp.dot) extras.push(`지속 피해 ${sp.dot}`);
+      if (sp.heal) extras.push(`체력 회복 +${sp.heal}`);
+      if (sp.shieldDur) extras.push(`방패+반사 ${sp.shieldDur}초`);
+      if (sp.manaGain) extras.push(`디버프 해제+마나 +${sp.manaGain}`);
+      if (sp.clash) extras.push(`⚡격돌 가능`);
+      dBox.style.borderColor = `${sp.hex}aa`;
+      dBox.innerHTML = `<div class="spell-detail-title" style="color:${sp.hex}">${sp.kr} (${sp.en})</div>` +
+        `<div class="spell-detail-meta">피해 ${sp.dmg || 0} · 마나 ${sp.cost} · 쿨타임 ${sp.cd}초</div>` +
+        `<div>${sp.desc}${extras.length ? ' · ' + extras.join(' · ') : ''}</div>`;
+      dBox.classList.remove('hidden');
+    } else {
+      dBox.classList.add('hidden');
+    }
+    const isMulti = playMode === 'multi';
+    document.querySelector('.diff-row').classList.toggle('hidden', isMulti);
+    document.getElementById('random-opp-banner').classList.toggle('hidden', isMulti);
+    document.getElementById('sel-title').textContent = isMulti ? '🌐 멀티 캐릭터 선택' : '⚡ 싱글 캐릭터 선택';
+    document.getElementById('random-opp-banner').textContent = `🎲 상대: Lv.${playerLevel} 이하 해금 캐릭터 중 랜덤 매칭!`;
+    const sb=document.getElementById('btn-start');
+    if (isMulti && multiSelectedReady) { sb.disabled=true; sb.textContent='✅ 상대 선택 대기 중...'; }
+    else if (!isUnlocked(pC)) { sb.disabled=true; sb.textContent=`🔒 Lv.${pC.unlockLv} 달성 시 플레이 가능`; }
+    else { sb.disabled=false; sb.textContent = isMulti ? `✅ ${pC.name} 선택 완료!` : (difficulty==='hell'?'🔥 헬 10연승 도전!':'⚡ 3D 경기장 입장!'); }
+    refreshStatsPill();
+  }
+  function buildSpellButtons() {
+    const g=document.getElementById('spell-grid'); g.innerHTML='';
+    player.char.spells.forEach((id,idx)=>{
+      const s=SPELLS[id], b=document.createElement('button');
+      b.type='button'; b.className='spell-btn'; b.id=`spell-btn-${idx}`; b.style.borderColor=`${s.hex}aa`;
+      b.innerHTML=`<div class="cd-overlay" id="cd-ov-${idx}"></div><div class="spell-top"><span class="spell-kr" style="color:${s.hex}">${s.kr}</span><span class="spell-cost">${s.cost}</span></div><div class="spell-desc">${s.desc}</div>`;
+      b.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();ensureAudio();castSpell(player,idx);});
+      g.appendChild(b);
+    });
+  }
+  function updHUD() {
+    document.getElementById('p-name').textContent=player.char.name; document.getElementById('e-name').textContent=enemy.char.name;
+    document.getElementById('p-hp-fill').style.width=`${(player.hp/player.maxHp)*100}%`;
+    document.getElementById('e-hp-fill').style.width=`${(enemy.hp/enemy.maxHp)*100}%`;
+    document.getElementById('p-hp-txt').textContent=`${Math.ceil(player.hp)}/${player.maxHp}`;
+    document.getElementById('e-hp-txt').textContent=`${Math.ceil(enemy.hp)}/${enemy.maxHp}`;
+    document.getElementById('p-mp-fill').style.width=`${(player.mp/player.maxMp)*100}%`;
+    document.getElementById('e-mp-fill').style.width=`${(enemy.mp/enemy.maxMp)*100}%`;
+    document.getElementById('p-mp-txt').textContent=`마나 ${Math.floor(player.mp)}`;
+    document.getElementById('e-mp-txt').textContent=`마나 ${Math.floor(enemy.mp)}`;
+    const st=f=>f.shield>0?'🛡 방패':f.stun>0?'💫 경직':f.dance>0?'💃 춤':f.dot>0?'🐍 독':'';
+    document.getElementById('p-status').textContent=st(player); document.getElementById('e-status').textContent=st(enemy);
+    player.char.spells.forEach((id,idx)=>{
+      const s=SPELLS[id], b=document.getElementById(`spell-btn-${idx}`), ov=document.getElementById(`cd-ov-${idx}`);
+      if (!b||!ov) return; ov.style.height=`${Math.min(100,(player.cds[idx]/s.cd)*100)}%`;
+      b.disabled=player.cds[idx]>0||player.mp<s.cost||player.stun>0;
+    });
+  }
+  function pickRandomUnlockedEnemy() {
+    const pool = CHARACTERS.filter(c => c.unlockLv <= playerLevel);
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || CHARACTERS[0];
+    selectedEnemyId = chosen.id;
+    return chosen;
+  }
+  function startDuel() {
+    if (playMode === 'multi') {
+      if (!multiRoom || !isUnlocked(getChar(selectedPlayerId))) return;
+      multiSelectedReady = true;
+      apiFetch('api/multi/select', 'POST', { code: multiRoom.code, char: selectedPlayerId, ready: true }).then(r => {
+        if (r && r.ok && r.room) handleMultiRoom(r.room);
+      });
+      document.getElementById('btn-start').disabled = true;
+      document.getElementById('btn-start').textContent = '✅ 상대 선택 대기 중...';
+      return;
+    }
+    if (!isUnlocked(getChar(selectedPlayerId))) return;
+    tryLockLandscape(); ensureAudio(); hellActive=(difficulty==='hell');
+    pickRandomUnlockedEnemy();
+    player=mkFighter(selectedPlayerId,-1); enemy=mkFighter(selectedEnemyId,1);
+    if (hellActive) {
+      const nl=Math.min(1,hellBrain.learn/5.0);
+      enemy.maxHp=Math.round(enemy.maxHp*(1.08+nl*0.35)); enemy.hp=enemy.maxHp;
+      enemy.char={...enemy.char,manaRegen:enemy.char.manaRegen*(1.15+nl*0.65)};
+      const pill=document.getElementById('hell-pill');
+      pill.textContent=`🔥 헬 ${hellBrain.round}/10판 · 승 ${hellBrain.wins} · 학습 ${Math.round(hellBrain.learn*100)}%`;
+      pill.classList.remove('hidden');
+    } else document.getElementById('hell-pill').classList.add('hidden');
+    projectiles=[]; particles=[]; clashState=null; koState=null; playerDmgDealt=0;
+    joyX=0; joyY=0; updateJoyVisual(); gamePhase='battle';
+    document.getElementById('select-screen').classList.add('hidden');
+    document.getElementById('result-screen').classList.add('hidden');
+    document.getElementById('clash-panel').classList.add('hidden');
+    document.getElementById('battle-screen').classList.remove('hidden');
+    document.getElementById('btn-back').classList.toggle('hidden',hellActive);
+    buildSpellButtons(); updHUD();
+    showCallout(hellActive?`🔥 헬 ${hellBrain.round}/10판!`:'대결 시작!',`${player.char.name} vs ${enemy.char.name}`,hellActive?'#ff6464':'#f0c96d');
+    tone(320,640,0.28,'triangle',0.12);
+  }
+  function backToSelect() {
+    if (hellActive&&(gamePhase==='battle'||gamePhase==='clash'||gamePhase==='ko')) return;
+    gamePhase='select'; clashState=null; koState=null; projectiles=[]; hellBrain=freshBrain(); hellActive=false;
+    document.getElementById('battle-screen').classList.add('hidden');
+    document.getElementById('clash-panel').classList.add('hidden');
+    document.getElementById('result-screen').classList.add('hidden');
+    document.getElementById('select-screen').classList.remove('hidden');
+    document.getElementById('btn-back').classList.add('hidden');
+    renderSelectUI();
+  }
+
+  document.getElementById('tab-player').addEventListener('click',()=>{pickMode='player';renderSelectUI();});
+  document.getElementById('tab-enemy').addEventListener('click',()=>{pickMode='enemy';renderSelectUI();});
+  document.querySelectorAll('.diff-btn').forEach(b=>b.addEventListener('click',()=>{
+    difficulty=b.dataset.diff; if (difficulty==='hell') hellBrain=freshBrain();
+    document.querySelectorAll('.diff-btn').forEach(x=>x.classList.toggle('active',x===b));
+    renderSelectUI();
+  }));
+  document.getElementById('btn-start').addEventListener('click',startDuel);
+  document.getElementById('btn-rematch').addEventListener('click',startDuel);
+  document.getElementById('btn-change-char').addEventListener('click',backToSelect);
+  document.getElementById('btn-back').addEventListener('click',backToSelect);
+  document.getElementById('btn-clash-tap').addEventListener('pointerdown',e=>{
+    e.preventDefault(); e.stopPropagation(); if (gamePhase!=='clash'||!clashState) return;
+    clashState.pos=Math.min(100,clashState.pos+(hellActive?9.2:11.5));
+    const t=clashState.pos/100; spawnBurst(player.x+(enemy.x-player.x)*t,1.5,player.z+(enemy.z-player.z)*t,'#ffe378',7,5.2);
+    sfxClash(); camShake=0.28; if (clashState.pos>=96) resolveClash(true);
+  });
+  const mb=document.getElementById('btn-mute'); const sm=()=>{mb.textContent=isMuted?'🔇':'🔊';}; sm();
+  mb.addEventListener('click',()=>{isMuted=!isMuted;storeSet('hp3d_mute',isMuted?'1':'0');sm();});
+  window.addEventListener('keydown',e=>{
+    keys[e.code]=true;
+    if (gamePhase==='clash'&&(e.code==='Space'||e.code==='Enter')){document.getElementById('btn-clash-tap').dispatchEvent(new PointerEvent('pointerdown'));return;}
+    if (gamePhase!=='battle') return;
+    if (e.key==='1') castSpell(player,0); else if (e.key==='2') castSpell(player,1); else if (e.key==='3') castSpell(player,2); else if (e.key==='4') castSpell(player,3);
+  });
+  window.addEventListener('keyup',e=>{keys[e.code]=false;});
+
+  function showOnlyScreen(id) {
+    ['mode-screen','multi-lobby','select-screen','vs-screen','battle-screen','result-screen','clash-panel'].forEach(sid => {
+      document.getElementById(sid).classList.toggle('hidden', sid !== id);
+    });
+  }
+  function stopMultiLoops() {
+    if (multiPollTimer) { clearInterval(multiPollTimer); multiPollTimer = null; }
+    if (multiSyncTimer) { clearInterval(multiSyncTimer); multiSyncTimer = null; }
+  }
+  function startMultiBattle(room) {
+    stopMultiLoops();
+    const myS = room.my_side, oppS = myS === 'p1' ? 'p2' : 'p1';
+    const myCharId = room[myS].char || selectedPlayerId;
+    const oppCharId = room[oppS].char || 'draco';
+    player = mkFighter(myCharId, -1);
+    enemy = mkFighter(oppCharId, 1);
+    projectiles = []; particles = []; clashState = null; koState = null; playerDmgDealt = 0;
+    multiLastSeq = room.seq || 0; multiOutEvents = []; multiReportedWin = false;
+    joyX = 0; joyY = 0; updateJoyVisual(); gamePhase = 'battle';
+    showOnlyScreen('battle-screen');
+    document.getElementById('hell-pill').classList.add('hidden');
+    document.getElementById('btn-back').classList.remove('hidden');
+    buildSpellButtons(); updHUD();
+    showCallout('멀티 대결 시작!', `${room[myS].name} vs ${room[oppS].name}`, '#f0c96d');
+    tone(320, 640, 0.28, 'triangle', 0.12);
+
+    multiSyncTimer = setInterval(async () => {
+      if (playMode !== 'multi' || !multiRoom || gamePhase === 'result') return;
+      const evs = multiOutEvents.splice(0, 8);
+      const st = {
+        x: +player.x.toFixed(2), z: +player.z.toFixed(2), yaw: +player.yaw.toFixed(2),
+        hp: Math.round(player.hp), maxHp: player.maxHp, mana: Math.round(player.mp),
+        shield: +player.shield.toFixed(2), stun: +player.stun.toFixed(2),
+        dance: +player.dance.toFixed(2), dot: +player.dot.toFixed(2),
+        walking: Math.hypot(player.vx, player.vz) > 0.3, walkPhase: +player.walkPhase.toFixed(2),
+        recoil: +(player.castAnim || 0).toFixed(2), fall: +(player.fallProg || 0).toFixed(2)
+      };
+      try {
+        const r = await apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, since_seq: multiLastSeq, state: st, events: evs });
+        if (!r || !r.ok || !r.room) return;
+        multiRoom = r.room;
+        if (r.room.seq > multiLastSeq) multiLastSeq = r.room.seq;
+        const os = r.room[oppS].state;
+        if (os && enemy) {
+          enemy.x += (os.x - enemy.x) * 0.55;
+          enemy.z += (os.z - enemy.z) * 0.55;
+          enemy.yaw = os.yaw; enemy.hp = os.hp; enemy.mp = os.mana;
+          enemy.shield = os.shield || 0; enemy.stun = os.stun || 0;
+          enemy.dance = os.dance || 0;
+        }
+        (r.room.events || []).forEach(ev => {
+          if (ev.type === 'cast' && SPELLS[ev.spell]) {
+            const sp = SPELLS[ev.spell];
+            projectiles.push({ from: enemy.side, x: ev.x, z: ev.z, vx: ev.vx, vz: ev.vz, spell: sp, life: 2.2 });
+            spawnBurst(ev.x, 1.5, ev.z, sp.hex, 8, 2.5);
+          }
+        });
+        if (r.room.status === 'finished' && gamePhase !== 'result') {
+          const iWon = r.room.winner_side === myS;
+          multiReportedWin = true;
+          if (r.account) { currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI(); }
+          finishDuel(iWon);
+        }
+      } catch (e) {}
+    }, 180);
+  }
+  function handleMultiRoom(room) {
+    multiRoom = room;
+    if (room.status === 'waiting') {
+      document.getElementById('lobby-code-box').textContent = room.code;
+      document.getElementById('lobby-code-box').classList.remove('hidden');
+      document.getElementById('lobby-status').textContent = `상대를 기다리는 중... (방 코드: ${room.code})`;
+    } else if (room.status === 'select') {
+      document.getElementById('multi-timer-pill').classList.remove('hidden');
+      document.getElementById('multi-timer-pill').textContent = `⏱ ${Math.ceil(room.select_left)}초`;
+      if (gamePhase !== 'select') {
+        gamePhase = 'select'; multiSelectedReady = false;
+        showOnlyScreen('select-screen'); renderSelectUI();
+      }
+    } else if (room.status === 'vs') {
+      document.getElementById('multi-timer-pill').classList.add('hidden');
+      const p1c = getChar(room.p1.char || 'harry'), p2c = getChar(room.p2.char || 'draco');
+      document.getElementById('vs-p1-name').textContent = room.p1.name || '플레이어 1';
+      document.getElementById('vs-p1-icon').textContent = p1c.icon;
+      document.getElementById('vs-p1-char').textContent = p1c.name;
+      document.getElementById('vs-p1-house').textContent = `${p1c.house} · ${p1c.wand.split('·')[0].trim()}`;
+      document.getElementById('vs-p2-name').textContent = room.p2.name || '플레이어 2';
+      document.getElementById('vs-p2-icon').textContent = p2c.icon;
+      document.getElementById('vs-p2-char').textContent = p2c.name;
+      document.getElementById('vs-p2-house').textContent = `${p2c.house} · ${p2c.wand.split('·')[0].trim()}`;
+      document.getElementById('vs-countdown').textContent = `${Math.max(1, Math.ceil(room.vs_left))}초 후 대결 시작!`;
+      if (gamePhase !== 'vs') { gamePhase = 'vs'; showOnlyScreen('vs-screen'); tone(240, 480, 0.35, 'sawtooth', 0.08); }
+    } else if (room.status === 'battle') {
+      if (gamePhase !== 'battle' && gamePhase !== 'clash' && gamePhase !== 'ko') startMultiBattle(room);
+    }
+  }
+  function startMultiPolling() {
+    stopMultiLoops();
+    multiPollTimer = setInterval(async () => {
+      if (!multiRoom || gamePhase === 'battle' || gamePhase === 'result') return;
+      try {
+        const r = await apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, since_seq: multiLastSeq });
+        if (r && r.ok && r.room) handleMultiRoom(r.room);
+      } catch (e) {}
+    }, 650);
+  }
+
+  document.getElementById('btn-mode-single').addEventListener('click', () => {
+    playMode = 'single'; pickMode = 'player'; gamePhase = 'select';
+    document.getElementById('multi-timer-pill').classList.add('hidden');
+    showOnlyScreen('select-screen'); renderSelectUI();
+  });
+  document.getElementById('btn-mode-multi').addEventListener('click', async () => {
+    await checkOnlineStatus();
+    if (!isOnline) { showOfflineModal('온라인에서만 멀티가 가능해요. 이용하실 수 없어요.'); return; }
+    if (!currentAccount) {
+      openAuthModal(() => { playMode = 'multi'; gamePhase = 'lobby'; showOnlyScreen('multi-lobby'); });
+      return;
+    }
+    playMode = 'multi'; gamePhase = 'lobby';
+    document.getElementById('lobby-code-box').classList.add('hidden');
+    document.getElementById('lobby-status').textContent = '빠른 매칭이나 방 코드로 친구와 대전하세요! (승리 +50 / 패배 -10)';
+    showOnlyScreen('multi-lobby');
+  });
+  document.getElementById('btn-sel-home').addEventListener('click', () => {
+    if (playMode === 'multi' && multiRoom) {
+      apiFetch('api/multi/leave', 'POST', { code: multiRoom.code }).catch(() => {});
+      multiRoom = null; stopMultiLoops();
+    }
+    gamePhase = 'mode'; showOnlyScreen('mode-screen'); updateNetUI();
+  });
+  document.getElementById('btn-lobby-back').addEventListener('click', () => {
+    if (multiRoom) { apiFetch('api/multi/leave', 'POST', { code: multiRoom.code }).catch(() => {}); multiRoom = null; }
+    stopMultiLoops(); gamePhase = 'mode'; showOnlyScreen('mode-screen'); updateNetUI();
+  });
+  document.getElementById('btn-multi-quick').addEventListener('click', async () => {
+    const r = await apiFetch('api/multi/quick', 'POST', {});
+    if (r && r.ok && r.room) { handleMultiRoom(r.room); startMultiPolling(); }
+    else showOfflineModal(r && r.error ? r.error : '매칭에 실패했어요.');
+  });
+  document.getElementById('btn-multi-create').addEventListener('click', async () => {
+    const r = await apiFetch('api/multi/create', 'POST', {});
+    if (r && r.ok && r.room) { handleMultiRoom(r.room); startMultiPolling(); }
+    else showOfflineModal(r && r.error ? r.error : '방 만들기에 실패했어요.');
+  });
+  document.getElementById('btn-multi-join').addEventListener('click', async () => {
+    const code = (document.getElementById('inp-room-code').value || '').trim().toUpperCase();
+    const r = await apiFetch('api/multi/join', 'POST', { code });
+    if (r && r.ok && r.room) { handleMultiRoom(r.room); startMultiPolling(); }
+    else document.getElementById('lobby-status').textContent = (r && r.error) || '입장에 실패했어요.';
+  });
+
+  document.getElementById('btn-open-auth').addEventListener('click', () => openAuthModal(null));
+  document.getElementById('btn-offline-ok').addEventListener('click', () => document.getElementById('offline-modal').classList.add('hidden'));
+  document.getElementById('btn-auth-close').addEventListener('click', () => document.getElementById('auth-modal').classList.add('hidden'));
+  document.getElementById('auth-tab-login').addEventListener('click', () => {
+    authMode = 'login';
+    document.getElementById('auth-tab-login').classList.add('active');
+    document.getElementById('auth-tab-reg').classList.remove('active');
+    document.getElementById('btn-auth-submit').textContent = '로그인';
+  });
+  document.getElementById('auth-tab-reg').addEventListener('click', () => {
+    authMode = 'register';
+    document.getElementById('auth-tab-reg').classList.add('active');
+    document.getElementById('auth-tab-login').classList.remove('active');
+    document.getElementById('btn-auth-submit').textContent = '회원가입';
+  });
+  document.getElementById('btn-auth-submit').addEventListener('click', async () => {
+    const username = document.getElementById('auth-user').value.trim();
+    const password = document.getElementById('auth-pass').value;
+    const ep = authMode === 'register' ? 'api/auth/register' : 'api/auth/login';
+    const r = await apiFetch(ep, 'POST', { username, password });
+    if (!r || !r.ok) { document.getElementById('auth-err').textContent = (r && r.error) || '실패했어요.'; return; }
+    authToken = r.token; storeSet('hp3d_auth_token', authToken);
+    currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI();
+    document.getElementById('auth-modal').classList.add('hidden');
+    if (pendingAfterAuth) { const fn = pendingAfterAuth; pendingAfterAuth = null; fn(); }
+  });
+  document.getElementById('btn-auth-logout').addEventListener('click', async () => {
+    await apiFetch('api/auth/logout', 'POST', {}).catch(() => {});
+    authToken = ''; storeSet('hp3d_auth_token', ''); currentAccount = null;
+    updateNetUI(); document.getElementById('auth-modal').classList.add('hidden');
+  });
+
+  showOnlyScreen('mode-screen');
+  checkOnlineStatus();
+  window.addEventListener('online', checkOnlineStatus);
+  window.addEventListener('offline', checkOnlineStatus);
+  renderSelectUI(); requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
