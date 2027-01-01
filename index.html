@@ -375,13 +375,27 @@
     justify-content: space-between;
     padding: calc(6px + var(--safe-top)) calc(12px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(12px + var(--safe-left));
   }
-  .hud-top { width: 100%; padding-right: 90px; }
+  .hud-top { width: 100%; display: flex; flex-direction: column; align-items: center; }
   .hell-pill {
     margin: 0 auto 4px; padding: 3px 10px; border-radius: 999px;
     background: rgba(96, 14, 18, 0.92); border: 1px solid rgba(255, 92, 92, 0.72);
     color: #ffd8d8; font-size: 10.5px; font-weight: 800; width: fit-content;
   }
-  .fighter-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 720px; }
+  .fighter-bars { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; max-width: 720px; }
+  .battle-timer {
+    min-width: 84px; padding: 4px 10px; border-radius: 12px;
+    background: rgba(10, 14, 26, 0.88); border: 1.5px solid rgba(240, 201, 109, 0.62);
+    color: #ffe6a6; font-family: 'Pretendard', -apple-system, 'Malgun Gothic', sans-serif;
+    font-size: 21px; font-weight: 900; line-height: 1.1; letter-spacing: 0.4px;
+    text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.42); transition: color 0.2s, border-color 0.2s;
+  }
+  .battle-timer.warn { border-color: rgba(255, 170, 70, 0.85); color: #ffc46b; }
+  .battle-timer.danger { border-color: rgba(255, 80, 80, 0.95); color: #ff7070; animation: timerPulse 0.9s ease-in-out infinite; }
+  @keyframes timerPulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 2px 12px rgba(0,0,0,0.42); }
+    50% { transform: scale(1.08); box-shadow: 0 0 18px rgba(255, 80, 80, 0.6); }
+  }
   .f-box {
     background: rgba(10, 14, 26, 0.78); border: 1px solid rgba(255,255,255,0.16);
     border-radius: 10px; padding: 5px 8px; backdrop-filter: blur(6px);
@@ -473,6 +487,11 @@
   }
   .result-title { font-family: 'Hahmlet', Georgia, serif; font-size: 24px; margin: 0 0 4px; color: var(--gold); }
   .result-sub { font-size: 12px; color: #e3e6f0; margin: 0 0 8px; line-height: 1.4; }
+  .result-reason {
+    background: rgba(240, 201, 109, 0.13); border: 1px solid rgba(240, 201, 109, 0.5);
+    border-radius: 10px; padding: 6px 10px; margin-bottom: 10px;
+    font-size: 11.5px; font-weight: 800; color: #ffe6a6; line-height: 1.4;
+  }
   .unlock-banner {
     background: rgba(240, 201, 109, 0.16); border: 1px solid var(--gold);
     border-radius: 10px; padding: 6px 10px; margin-bottom: 10px;
@@ -676,6 +695,7 @@
         <div class="bar-text"><span id="p-hp-txt">125/125</span><span id="p-mp-txt">마나 100</span></div>
         <div class="bar-track mp"><div id="p-mp-fill" class="bar-fill mp" style="width:100%"></div></div>
       </div>
+      <div id="battle-timer" class="battle-timer" aria-label="남은 시간">⏱ 5:00</div>
       <div class="f-box">
         <div class="f-name-row"><span id="e-name">볼드모트</span><span id="e-status" class="f-status"></span></div>
         <div class="bar-track"><div id="e-hp-fill" class="bar-fill" style="width:100%"></div></div>
@@ -707,6 +727,7 @@
   <div class="result-card">
     <h2 id="result-title" class="result-title">🏆 승리!</h2>
     <p id="result-sub" class="result-sub">멋진 대결이었어요!</p>
+    <div id="result-reason" class="result-reason hidden"></div>
     <div id="unlock-banner" class="unlock-banner hidden"></div>
     <div class="result-stats">
       <div class="r-stat"><div class="r-stat-val" id="res-streak">+3승</div><div class="r-stat-lbl">획득 / 기록</div></div>
@@ -1037,6 +1058,7 @@
       yaw: side < 0 ? Math.PI : 0, walkPhase: 0,
       shield: 0, shieldHit: 0, stun: 0, dance: 0, dot: 0, dotTick: 0,
       castAnim: 0, hitFlash: 0, fallProg: 0, bow: 0, salute: 0, cds: [0,0,0,0],
+      lastCastIdx: -1,
       aiTimer: 1.0, aiMoveX: 0, aiMoveZ: 0, aiMoveTimer: 0,
       lastHex: null, lastSpell: null, tip: null, trail: [], eyeL: null, eyeR: null, headPos: null
     };
@@ -1052,6 +1074,12 @@
   const freshBrain = () => ({ round:1, wins:0, learn:0.5, moveLeft:0, moveRight:0, moveFwd:0, moveBack:0, shieldsUsed:0, spellsSeen:0 });
   let hellBrain = freshBrain(), hellActive = false;
   let clashState = null, koState = null, camShake = 0, globalTime = 0, playerDmgDealt = 0;
+  // 5분(300초) 제한시간 — 모든 모드(싱글 입문자~헬 · 멀티) 공통
+  const TIME_LIMIT = 300;
+  let battleTimeLeft = TIME_LIMIT;
+  let battleTimerRunning = false;
+  let multiBattleStartAt = 0;      // 멀티: 공유 시계 기준 전투(FIGHT!) 시작 시각 (performance.now 기준)
+  let pendingResultReason = '';    // 결과 화면에 보여 줄 타임아웃 판정 문구
 
   // Joystick + Keyboard
   let joyX = 0, joyY = 0, joyActiveId = null;
@@ -2784,12 +2812,14 @@
   }
 
   function endIntro() {
+    const anchorMs = intro ? intro.anchor : 0;
     intro = null;
     if (gamePhase !== 'intro') return;
     const blue = player, red = enemy;
     blue.x = 0; blue.z = INTRO_DUEL_Z; blue.yaw = Math.PI; blue.vx = 0; blue.vz = 0; blue.bow = 0; blue.salute = 0;
     red.x = 0; red.z = -INTRO_DUEL_Z; red.yaw = 0; red.vx = 0; red.vz = 0; red.bow = 0; red.salute = 0;
     gamePhase = 'battle';
+    startMultiBattleTimer(anchorMs || performance.now());
     joyX = 0; joyY = 0; updateJoyVisual();
     showOnlyScreen('battle-screen');
     document.getElementById('btn-back').classList.remove('hidden');
@@ -3075,6 +3105,109 @@
     else { showCallout('격돌 패배!', '강력한 반격에 밀렸어요!', '#ff5959'); spawnBurst(player.x, 1.5, player.z, '#ff5959', 24, 5.5); applyHit(player, { ...SPELLS.stupefy, dmg: Math.max(20, eSp.dmg + 6), knock: 1.2 }, true); }
   }
 
+  // ============================================================
+  //  ⏱ 5분 제한시간 + 시간 종료 판정 (피해량이 더 많은 사람이 패배)
+  // ============================================================
+  const fmtBattleTime = (sec) => {
+    const s = Math.max(0, Math.ceil(sec - 1e-6));
+    const m = Math.floor(s / 60), r = s % 60;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  };
+  function updateTimerHUD() {
+    const el = document.getElementById('battle-timer'); if (!el) return;
+    const sec = Math.max(0, battleTimeLeft);
+    const txt = `⏱ ${fmtBattleTime(sec)}`;
+    if (el.textContent !== txt) el.textContent = txt;
+    el.classList.toggle('danger', sec <= 30 && sec > 0);
+    el.classList.toggle('warn', sec <= 60 && sec > 30);
+  }
+  function resetBattleTimer() {
+    battleTimeLeft = TIME_LIMIT; battleTimerRunning = false; multiBattleStartAt = 0; pendingResultReason = '';
+    updateTimerHUD();
+  }
+  function startBattleTimer() {
+    battleTimeLeft = TIME_LIMIT; battleTimerRunning = true; multiBattleStartAt = 0;
+    updateTimerHUD();
+  }
+  function startMultiBattleTimer(anchorLocalMs) {
+    // 두 클라이언트가 같은 서버 시계 앵커를 쓰므로 FIGHT! 순간 = 앵커 + 인트로 길이 (동기화된 카운트다운)
+    multiBattleStartAt = anchorLocalMs + INTRO_BOW_END * 1000;
+    battleTimerRunning = true;
+    battleTimeLeft = Math.min(TIME_LIMIT, Math.max(0, TIME_LIMIT - (performance.now() - multiBattleStartAt) / 1000));
+    updateTimerHUD();
+  }
+  function computeTimeoutOutcome() {
+    // 피해량(=줄어든 체력)이 더 많은 쪽이 패배. 완전 동률이면 남은 체력 비율 → 남은 마나 비율 → 무승부/결정적 처리
+    const playerLost = Math.max(0, Math.round(player.maxHp - player.hp));
+    const enemyLost = Math.max(0, Math.round(enemy.maxHp - enemy.hp));
+    let winner = 'draw', basis = 'damage';
+    if (enemyLost > playerLost) winner = 'player';
+    else if (playerLost > enemyLost) winner = 'enemy';
+    else {
+      const pHpF = player.hp / player.maxHp, eHpF = enemy.hp / enemy.maxHp;
+      if (pHpF > eHpF + 1e-9) { winner = 'player'; basis = 'hp'; }
+      else if (eHpF > pHpF + 1e-9) { winner = 'enemy'; basis = 'hp'; }
+      else {
+        const pMpF = player.mp / player.maxMp, eMpF = enemy.mp / enemy.maxMp;
+        if (pMpF > eMpF + 1e-9) { winner = 'player'; basis = 'mp'; }
+        else if (eMpF > pMpF + 1e-9) { winner = 'enemy'; basis = 'mp'; }
+        else { winner = 'draw'; basis = 'draw'; }
+      }
+    }
+    return { playerLost, enemyLost, winner, basis };
+  }
+  function resolveTimeUp() {
+    if (gamePhase !== 'battle' && gamePhase !== 'clash') return;
+    battleTimerRunning = false; battleTimeLeft = 0; updateTimerHUD();
+    const res = computeTimeoutOutcome();
+    let winner = res.winner;
+    if (playMode === 'multi' && winner === 'draw') {
+      // 서버는 무승부를 저장하지 않으므로, 완전 동률이면 양쪽 클라이언트가 똑같이 p1 승으로 결정한다
+      winner = (multiRoom && multiRoom.my_side === 'p1') ? 'player' : 'enemy';
+    }
+    const basisTxt = res.basis === 'hp' ? ' · 동률 → 남은 체력 비율 판정' : res.basis === 'mp' ? ' · 동률 → 남은 마나 비율 판정' : '';
+    const verdict = winner === 'draw' ? '무승부' : (winner === 'player' ? '내 승리' : '상대 승리');
+    pendingResultReason = `⏱️ 시간 종료! (피해량 판정: 나 ${res.playerLost} vs 상대 ${res.enemyLost}${basisTxt}) → ${verdict}`;
+    // 격돌 중에 시간이 끝났다면 격돌을 깔끔하게 종료
+    if (gamePhase === 'clash' || clashState) {
+      clashState = null;
+      document.getElementById('clash-panel').classList.add('hidden');
+    }
+    projectiles = [];
+    gamePhase = 'battle';
+    if (winner === 'draw') finishDuelDraw();
+    else finishDuel(winner === 'player');
+  }
+  function finishDuelDraw() {
+    gamePhase = 'result'; clashState = null; intro = null;
+    document.getElementById('clash-panel').classList.add('hidden');
+    document.getElementById('battle-screen').classList.add('hidden');
+    document.getElementById('result-screen').classList.remove('hidden');
+    document.getElementById('unlock-banner').classList.add('hidden');
+    const rematchBtn = document.getElementById('btn-rematch'), changeBtn = document.getElementById('btn-change-char');
+    const reasonEl = document.getElementById('result-reason');
+    reasonEl.textContent = pendingResultReason || '⏱️ 시간 종료! (피해량 동률) → 무승부';
+    reasonEl.classList.remove('hidden');
+    rematchBtn.classList.remove('hidden'); changeBtn.classList.remove('hidden'); changeBtn.textContent = '캐릭터 선택';
+    if (hellActive) {
+      const rNow = hellBrain.round;
+      document.getElementById('result-title').textContent = '🤝 무승부';
+      document.getElementById('result-sub').textContent = `헬 ${rNow}/10판 시간 종료! 피해량이 같아 승패 없이 같은 판을 다시 치릅니다.`;
+      document.getElementById('res-streak').textContent = `${rNow}/10 유지`;
+      document.getElementById('res-dmg').textContent = `학습 ${Math.round(hellBrain.learn * 100)}%`;
+      rematchBtn.textContent = `⚡ 다음 판 (${rNow}/10)`;
+      changeBtn.classList.add('hidden');
+      document.getElementById('btn-back').classList.add('hidden');
+    } else {
+      document.getElementById('result-title').textContent = '🤝 무승부';
+      document.getElementById('result-sub').textContent = '시간 종료 시 피해량이 정확히 같았어요. 승리·연승 변동 없음!';
+      document.getElementById('res-streak').textContent = '변동 없음';
+      document.getElementById('res-dmg').textContent = `Lv.${playerLevel}`;
+      rematchBtn.textContent = '🔁 한 판 더!';
+    }
+    refreshStatsPill();
+  }
+
   function finishDuel(playerWon) {
     gamePhase='result'; clashState=null; intro=null;
     document.getElementById('clash-panel').classList.add('hidden');
@@ -3082,35 +3215,49 @@
     document.getElementById('result-screen').classList.remove('hidden');
     const rematchBtn=document.getElementById('btn-rematch'), changeBtn=document.getElementById('btn-change-char'), ub=document.getElementById('unlock-banner');
     ub.classList.add('hidden');
+    const reasonEl = document.getElementById('result-reason');
+    if (pendingResultReason) { reasonEl.textContent = pendingResultReason; reasonEl.classList.remove('hidden'); }
+    else reasonEl.classList.add('hidden');
     const showUnlocks=(list)=>{
       if (list&&list.length>0) { ub.textContent=`🎉 새 캐릭터 해금: ${list.map(c=>`${c.icon} ${c.name}`).join(', ')}!`; ub.classList.remove('hidden'); }
     };
 
     if (playMode==='multi') {
       changeBtn.classList.remove('hidden'); changeBtn.textContent='로비로'; rematchBtn.classList.add('hidden');
+      const mySide = multiRoom ? multiRoom.my_side : 'p1';
+      const paintMulti = (won) => {
+        if (won) {
+          document.getElementById('result-title').textContent='🏆 멀티 승리!';
+          document.getElementById('result-sub').textContent='실시간 대결에서 이겼어요! 승리 +50 반영!';
+          document.getElementById('res-streak').textContent='+50승';
+        } else {
+          document.getElementById('result-title').textContent='😵 멀티 패배';
+          document.getElementById('result-sub').textContent='아쉽게 졌어요! 승리 -10 차감 (최소 0승)';
+          document.getElementById('res-streak').textContent='-10승';
+        }
+        document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
+      };
+      paintMulti(playerWon);
+      if (playerWon) sfxWin(); else sfxLose();
       if (multiRoom && !multiReportedWin) {
         multiReportedWin = true;
-        const winSide = playerWon ? multiRoom.my_side : (multiRoom.my_side==='p1'?'p2':'p1');
-        apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, winner_side: winSide, since_seq: multiLastSeq }).then(r => {
+        const roomCode = multiRoom.code;
+        const winSide = playerWon ? mySide : (mySide==='p1'?'p2':'p1');
+        apiFetch('api/multi/sync', 'POST', { code: roomCode, winner_side: winSide, since_seq: multiLastSeq }).then(r => {
+          if (r && r.room && r.room.status === 'finished' && r.room.winner_side) {
+            const serverWon = r.room.winner_side === mySide;
+            if (serverWon !== playerWon) {
+              paintMulti(serverWon);
+              const re = document.getElementById('result-reason');
+              if (pendingResultReason) re.textContent = pendingResultReason + ' · 서버 최종 판정 반영';
+            }
+          }
           if (r && r.ok && r.account) {
             currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI();
           }
         }).catch(() => {});
       }
       stopMultiLoops();
-      if (playerWon) {
-        document.getElementById('result-title').textContent='🏆 멀티 승리!';
-        document.getElementById('result-sub').textContent='실시간 대결에서 이겼어요! 승리 +50 반영!';
-        document.getElementById('res-streak').textContent='+50승';
-        document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
-        sfxWin();
-      } else {
-        document.getElementById('result-title').textContent='😵 멀티 패배';
-        document.getElementById('result-sub').textContent='아쉽게 졌어요! 승리 -10 차감 (최소 0승)';
-        document.getElementById('res-streak').textContent='-10승';
-        document.getElementById('res-dmg').textContent=`Lv.${playerLevel}`;
-        sfxLose();
-      }
       refreshStatsPill(); return;
     }
     rematchBtn.classList.remove('hidden');
@@ -3176,6 +3323,16 @@
       if (frameMs > 27) fxQ = Math.max(0.55, fxQ - 0.08); else if (frameMs < 18.5) fxQ = Math.min(1, fxQ + 0.05);
     }
     const t = globalTime;
+    // ⏱ 5분 제한시간: 전투·격돌 중에만 흐르고 인트로/KO/결과 화면에서는 멈춘다
+    if (battleTimerRunning && (gamePhase === 'battle' || gamePhase === 'clash')) {
+      if (playMode === 'multi' && multiBattleStartAt) {
+        battleTimeLeft = Math.max(0, TIME_LIMIT - (performance.now() - multiBattleStartAt) / 1000);
+      } else {
+        battleTimeLeft = Math.max(0, battleTimeLeft - rdt);
+      }
+      updateTimerHUD();
+      if (battleTimeLeft <= 0 && !koState) resolveTimeUp();
+    }
     if (gamePhase === 'intro') { if (intro) updateIntro(rdt); else endIntro(); }
     else if (gamePhase === 'battle') {
       let mx = joyX, my = joyY;
@@ -3253,7 +3410,7 @@
         const dir=((enemy.x-pr.x)*px+(enemy.z-pr.z)*pz)>=0?1:-1;
         dvx+=px*dir*(5.2+L*3); dvz+=pz*dir*(5.2+L*3);
         const si=enemy.char.spells.indexOf('protego');
-        if (dist<3&&si>=0&&enemy.cds[si]<=0&&enemy.mp>=18&&enemy.shield<=0&&Math.random()<(0.35+L*0.55)*dt*12) castSpell(enemy,si);
+        if (dist<3&&si>=0&&enemy.cds[si]<=0&&enemy.mp>=SPELLS.protego.cost&&enemy.shield<=0&&Math.random()<(0.35+L*0.55)*dt*12) { if (castSpell(enemy,si)) enemy.lastCastIdx=si; }
       }
     }
     enemy.aiMoveTimer-=dt;
@@ -3264,15 +3421,37 @@
     enemy.aiTimer-=dt;
     if (enemy.aiTimer<=0) {
       enemy.aiTimer=(isH?Math.max(0.32,0.78-L*0.46):(difficulty==='hard'?1.1:difficulty==='easy'?2.2:1.55))+Math.random()*(isH?0.22:0.85);
-      const rdy=[]; for (let i=0;i<4;i++) { const s=SPELLS[enemy.char.spells[i]]; if (s&&enemy.cds[i]<=0&&enemy.mp>=s.cost&&!(s.kind==='shield'&&enemy.shield>0)) rdy.push(i); }
+      // ⚖️ 공정 규칙: AI도 플레이어와 똑같이 쿨타임·마나·상태 제약을 따지는 '사용 가능한' 주문만 고른다.
+      const rdy=[];
+      for (let i=0;i<4;i++) {
+        const s=SPELLS[enemy.char.spells[i]];
+        if (!s) continue;
+        if (enemy.cds[i]>0 || enemy.mp<s.cost) continue;
+        if (s.kind==='shield' && enemy.shield>0) continue;
+        rdy.push(i);
+      }
       if (rdy.length) {
-        let pk=rdy[Math.floor(Math.random()*rdy.length)];
+        // 체력이 거의 찰찬데 회복(수호령/패트로눔)을 남발하지 않도록, 회복량 반 미만으로 빈을 때만 회복을 후보로 둔다.
+        const useful = [];
+        for (const i of rdy) {
+          const s = SPELLS[enemy.char.spells[i]];
+          if (s.kind === 'heal' && (enemy.maxHp - enemy.hp) < s.heal * 0.5) continue;
+          useful.push(i);
+        }
+        let pool = useful.length ? useful : rdy;
+        // 직전에 쓴 주문을 연속으로 남발하지 않는다(다른 선택지가 있을 때만)
+        if (pool.length > 1 && enemy.lastCastIdx >= 0) {
+          const noRepeat = pool.filter(i => i !== enemy.lastCastIdx);
+          if (noRepeat.length) pool = noRepeat;
+        }
+        let pk=pool[Math.floor(Math.random()*pool.length)];
         if (isH) {
           const fi=enemy.char.spells.indexOf('finite');
-          if (player.shield>0&&rdy.includes(fi)&&Math.random()<0.5+L*0.45) pk=fi;
-          else if (player.stun>0||Math.random()<0.35+L*0.55) pk=rdy.reduce((b,i)=>(SPELLS[enemy.char.spells[i]].dmg||0)>(SPELLS[enemy.char.spells[b]].dmg||0)?i:b,rdy[0]);
+          const attackPool = pool.filter(i => SPELLS[enemy.char.spells[i]].kind !== 'heal');
+          if (player.shield>0&&pool.includes(fi)&&Math.random()<0.5+L*0.45) pk=fi;
+          else if (attackPool.length && (player.stun>0||Math.random()<0.35+L*0.55)) pk=attackPool.reduce((b,i)=>(SPELLS[enemy.char.spells[i]].dmg||0)>(SPELLS[enemy.char.spells[b]].dmg||0)?i:b,attackPool[0]);
         }
-        castSpell(enemy,pk);
+        if (castSpell(enemy,pk)) enemy.lastCastIdx = pk;
       }
     }
   }
@@ -3473,12 +3652,13 @@
     if (hellActive) {
       const nl=Math.min(1,hellBrain.learn/5.0);
       enemy.maxHp=Math.round(enemy.maxHp*(1.08+nl*0.35)); enemy.hp=enemy.maxHp;
-      enemy.char={...enemy.char,manaRegen:enemy.char.manaRegen*(1.15+nl*0.65)};
+      // ⚖️ 공정 규칙: 헬에서도 AI의 마나 회복 배율은 없다 — 플레이어와 똑같이 캐릭터 기본 manaRegen만 사용.
       const pill=document.getElementById('hell-pill');
       pill.textContent=`🔥 헬 ${hellBrain.round}/10판 · 승 ${hellBrain.wins} · 학습 ${Math.round(hellBrain.learn*100)}%`;
       pill.classList.remove('hidden');
     } else document.getElementById('hell-pill').classList.add('hidden');
     resetFx(); playerDmgDealt=0;
+    resetBattleTimer(); startBattleTimer();
     joyX=0; joyY=0; updateJoyVisual(); gamePhase='battle';
     document.getElementById('select-screen').classList.add('hidden');
     document.getElementById('result-screen').classList.add('hidden');
@@ -3491,7 +3671,7 @@
   }
   function backToSelect() {
     if (hellActive&&(gamePhase==='battle'||gamePhase==='clash'||gamePhase==='ko')) return;
-    intro=null;
+    intro=null; battleTimerRunning=false;
     gamePhase='select'; resetFx(); hellBrain=freshBrain(); hellActive=false;
     document.getElementById('battle-screen').classList.add('hidden');
     document.getElementById('clash-panel').classList.add('hidden');
@@ -3550,6 +3730,7 @@
     player = mkFighter(myCharId, -1);
     enemy = mkFighter(oppCharId, 1);
     resetFx(); playerDmgDealt = 0;
+    resetBattleTimer();
     multiLastSeq = room.seq || 0; multiOutEvents = []; multiReportedWin = false;
     joyX = 0; joyY = 0; updateJoyVisual();
     document.getElementById('hell-pill').classList.add('hidden');
@@ -3563,6 +3744,7 @@
     if ((nowP - anchor) / 1000 >= INTRO_BOW_END) {
       // joined/reconnected after the intro already finished — drop straight into combat
       intro = null; gamePhase = 'battle';
+      startMultiBattleTimer(anchor);
       showOnlyScreen('battle-screen');
       updHUD();
       showCallout('멀티 대결 시작!', `${room[myS].name} vs ${room[oppS].name}`, '#f0c96d');
