@@ -49,7 +49,7 @@
     pointer-events: auto;
     box-shadow: inset 0 0 130px rgba(0,0,0,0.6);
   }
-  .mode-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .mode-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-right: 46px; }
   .net-badge {
     font-size: 12px; font-weight: 800; padding: 6px 12px; border-radius: 999px;
     background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2);
@@ -749,6 +749,13 @@
   let multiOutEvents = [];
   let multiSelectedReady = false;
   let multiReportedWin = false;
+  // Multiplayer cinematic intro: Blue/Red waiting boxes → arena entry → dueling-club bow → FIGHT!
+  let multiVsAnchor = 0; // local performance.now() timestamp of the shared battle start, derived from server vs_left
+  let intro = null;
+  const INTRO_BOX_END = 1.6, INTRO_ENTER_END = 3.4, INTRO_BOW_END = 5.2;
+  const INTRO_BOX_Z = 4.6, INTRO_DUEL_Z = 2.8;
+  const TEAM_BLUE = { col: '#2f7bff', hi: '#8fd0ff', label: '블루팀' };
+  const TEAM_RED = { col: '#ff3b3b', hi: '#ffa3a3', label: '레드팀' };
   let pendingAfterAuth = null;
 
   function applyAccountWins(wins) {
@@ -779,9 +786,11 @@
   async function apiFetch(path, method='GET', body=null) {
     const headers = { 'Content-Type': 'application/json' };
     if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+    const t0 = performance.now();
     const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({ ok: false, error: '응답 오류' }));
     if (!res.ok && !data.error) data.error = '요청 실패';
+    if (data && data.room) data.room.__rtt = performance.now() - t0;
     return data;
   }
   async function checkOnlineStatus() {
@@ -1027,7 +1036,7 @@
       x: 0, z: side < 0 ? 4.4 : -4.4, vx: 0, vz: 0,
       yaw: side < 0 ? Math.PI : 0, walkPhase: 0,
       shield: 0, shieldHit: 0, stun: 0, dance: 0, dot: 0, dotTick: 0,
-      castAnim: 0, hitFlash: 0, fallProg: 0, cds: [0,0,0,0],
+      castAnim: 0, hitFlash: 0, fallProg: 0, bow: 0, salute: 0, cds: [0,0,0,0],
       aiTimer: 1.0, aiMoveX: 0, aiMoveZ: 0, aiMoveTimer: 0,
       lastHex: null, lastSpell: null, tip: null, trail: [], eyeL: null, eyeR: null, headPos: null
     };
@@ -1297,9 +1306,29 @@
   // ---------- camera director ----------
   const camCur = { x: 0, y: 4, z: 12, tx: 0, ty: 1.3, tz: 0 };
   let camInit = false;
+  function introCameraAt(it) {
+    if (it < INTRO_BOX_END) {
+      // wide establishing shot of the two waiting boxes
+      const u = Math.max(0, it) / INTRO_BOX_END, a = 1.42 + 0.12 * u, rad = 9.25 - 0.25 * u;
+      return { ex: Math.sin(a) * rad, ey: 4.1 - 0.15 * u, ez: Math.cos(a) * rad, tx: 0, ty: 1.32, tz: 0, smooth: 4.6 };
+    }
+    if (it < INTRO_ENTER_END) {
+      // glide to a profile shot as both wizards walk into the arena
+      const u = (it - INTRO_BOX_END) / (INTRO_ENTER_END - INTRO_BOX_END), e = smooth01(u);
+      const a = 1.54 + (Math.PI / 2 - 1.54) * e, rad = 9.0 + (5.65 - 9.0) * e;
+      return { ex: Math.sin(a) * rad, ey: 3.95 + (2.48 - 3.95) * e, ez: Math.cos(a) * rad, tx: 0, ty: 1.3, tz: 0, smooth: 4.2 };
+    }
+    // slow push-in on the dueling-club bow
+    const u = Math.min(1, (it - INTRO_ENTER_END) / (INTRO_BOW_END - INTRO_ENTER_END));
+    const a = Math.PI / 2 + Math.sin(u * Math.PI * 1.5) * 0.05, rad = 5.65 - 0.5 * smooth01(u);
+    return { ex: Math.sin(a) * rad, ey: 2.34 + (2.48 - 2.34) * (1 - smooth01(u)), ez: Math.cos(a) * rad, tx: 0, ty: 1.24, tz: 0, smooth: 3.8 };
+  }
   function updateCamera(dt) {
     const t = globalTime; let ex, ey, ez, tx, ty, tz, smooth = 5.5;
-    if (gamePhase === 'battle') {
+    if (gamePhase === 'intro' && intro) {
+      const c = introCameraAt(intro.t);
+      ex = c.ex; ey = c.ey; ez = c.ez; tx = c.tx; ty = c.ty; tz = c.tz; smooth = c.smooth;
+    } else if (gamePhase === 'battle') {
       const dx = enemy.x - player.x, dz = enemy.z - player.z, d = Math.hypot(dx, dz) || 1;
       const fx = dx / d, fz = dz / d, sx = -fz, sz = fx;
       const sway = Math.sin(t * 0.62) * 0.22 + 1.05, br = Math.sin(t * 0.9) * 0.09;
@@ -1557,6 +1586,8 @@
     const wob = f.dance > 0 ? Math.sin(t * 17) * 0.18 : 0;
     const stunW = f.stun > 0 ? Math.sin(t * 21) * 0.05 : 0;
     const cp = f.castAnim > 0 ? Math.sin(Math.min(1, f.castAnim) * Math.PI) : 0;
+    const bowP = f.bow || 0, salP = f.salute || 0;
+    const bowA = bowP * 0.92; // dueling-club bow: upper body pitches forward around the waist
     const hitP = f.hitFlash > 0 ? Math.min(1, f.hitFlash / 0.26) : 0;
     const shP = f.shield > 0 ? 1 : 0;
     flashK = hitP * 0.66; ambBoost = 0.13;
@@ -1564,6 +1595,16 @@
     const cyr = Math.cos(yaw), syr = Math.sin(yaw);
     const fallA = fp * 1.45, fc = Math.cos(fallA), fs = Math.sin(fallA);
     const loc = (lx, ly, lz) => {
+      if (bowA > 0.0001 && ly > 0.7) {
+        const w = Math.max(0, Math.min(1, (ly - 0.72) / 0.34));
+        const ps = w * w * (3 - 2 * w);
+        if (ps > 0.0001) {
+          const ang = bowA * ps, ca = Math.cos(ang), sa = Math.sin(ang);
+          const dy0 = ly - 0.9;
+          const ny = 0.9 + dy0 * ca - lz * sa, nz = dy0 * sa + lz * ca;
+          ly = ly + (ny - ly) * ps; lz = lz + (nz - lz) * ps;
+        }
+      }
       lz += (moving ? 0.1 : 0.012) * Math.max(0, ly - 0.5) - hitP * 0.14 * Math.max(0, ly - 0.5) + cp * 0.05 * Math.max(0, ly - 0.5);
       let rly = ly * fc - lz * fs * 0.3, rlz = lz * fc - ly * fs;
       rlz *= (1 - fp * 0.2);
@@ -1800,6 +1841,12 @@
       rH = [0.46 + dw * 0.12, 1.5 + dw * 0.3, 0.18]; rE = [0.44, 1.24 + dw * 0.12, 0.05];
       lH = [-0.46 - dw * 0.12, 1.5 - dw * 0.3, 0.18]; lE = [-0.44, 1.24 - dw * 0.12, 0.05];
     }
+    if (salP > 0) {
+      // dueling-club salute: wand raised in front of the face, free hand across the chest
+      const k = salP, ln = (p, q) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+      rH = ln(rH, [0.17, 1.58, 0.36]); rE = ln(rE, [0.41, 1.30, 0.17]);
+      lH = ln(lH, [-0.16, 1.20, 0.26]); lE = ln(lE, [-0.42, 1.26, 0.10]);
+    }
     const rS = [0.3, 1.44, 0], lS = [-0.3, 1.44, 0];
     limb(rS, rE, 0.115, 0.095, robe, 0.03, 4);
     limb(rE, rH, 0.09, 0.075, robe, 0.03, 4);
@@ -1813,7 +1860,7 @@
     // wand
     const wspec = WANDS[c.id] || WANDS.harry, wlen = wspec.len, curve = wspec.curve, wstyle = wspec.style;
     const wcol = c.wandCol || [120, 80, 44];
-    const elev = -0.22 + cp * 1.05 + (shP ? 0.16 : 0) + Math.sin(t * 1.8 + (f.side || 0)) * 0.04;
+    const elev = -0.22 + cp * 1.05 + (shP ? 0.16 : 0) + Math.sin(t * 1.8 + (f.side || 0)) * 0.04 + salP * 1.28;
     const tilt = 0.12 + Math.sin(t * 1.3 + (f.side || 0)) * 0.03 - cp * 0.08;
     const wd = norm3([Math.sin(tilt), Math.sin(elev), Math.cos(elev) * Math.cos(tilt)]);
     const wSide = norm3([wd[2], 0, -wd[0]]);
@@ -2609,6 +2656,7 @@
       drawWizardAuras(player);
       drawWizardAuras(enemy);
     }
+    if (gamePhase === 'intro' && intro) drawIntroBoxes();
     for (let i = 0; i < projectiles.length; i++) drawProjectile(projectiles[i]);
     if (clashState && (gamePhase === 'clash' || gamePhase === 'battle')) drawClash();
     drawRings();
@@ -2616,6 +2664,7 @@
     drawMotes();
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     postFx();
+    if (gamePhase === 'intro' && intro) drawIntroOverlay();
     if (gamePhase === 'select') renderPreview();
   }
 
@@ -2647,6 +2696,259 @@
     const el = document.getElementById('spell-callout'), subEl = document.getElementById('sub-callout');
     el.textContent = text; el.style.color = hex; subEl.textContent = sub || ''; el.classList.add('show');
     clearTimeout(calloutTimer); calloutTimer = setTimeout(() => { el.classList.remove('show'); subEl.textContent = ''; }, 1050);
+  }
+
+  // ============================================================
+  //  Multiplayer cinematic intro — Blue/Red waiting boxes → arena entry → dueling-club bow → FIGHT!
+  //  Timeline is driven by a shared anchor (from server vs_left) so both clients hit FIGHT on the same beat.
+  // ============================================================
+  const smooth01 = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+
+  function startIntro(anchorLocalMs, blueName, redName) {
+    intro = {
+      anchor: anchorLocalMs, t: Math.max(0, (performance.now() - anchorLocalMs) / 1000),
+      phase: 'box', openK: 0, bowK: 0,
+      blueName: blueName || '블루팀', redName: redName || '레드팀',
+      chargeTone: false, greetTone: false
+    };
+    player.x = 0; player.z = INTRO_BOX_Z; player.yaw = Math.PI; player.vx = 0; player.vz = 0;
+    enemy.x = 0; enemy.z = -INTRO_BOX_Z; enemy.yaw = 0; enemy.vx = 0; enemy.vz = 0;
+    player.bow = enemy.bow = 0; player.salute = enemy.salute = 0;
+    gamePhase = 'intro';
+    // cut straight to the establishing shot (the VS screen was covering the scene)
+    const c0 = introCameraAt(intro.t);
+    camCur.x = c0.ex; camCur.y = c0.ey; camCur.z = c0.ez; camCur.tx = c0.tx; camCur.ty = c0.ty; camCur.tz = c0.tz; camInit = true;
+  }
+
+  function emitBoxOpenFx(f, cz, team) {
+    if (Math.random() > 0.8 * fxQ) return;
+    const a = Math.random() * Math.PI * 2, r = 1.16;
+    const px = f.x + Math.cos(a) * r, pz = cz + Math.sin(a) * r;
+    const life = 0.5 + Math.random() * 0.45;
+    pushParticle({ x: px, y: 0.15 + Math.random() * 2.7, z: pz,
+      vx: (Math.random() - 0.5) * 0.9, vy: 1.9 + Math.random() * 2.6, vz: (Math.random() - 0.5) * 0.9,
+      life, maxLife: life, size: 0.085 + Math.random() * 0.08, hex: Math.random() < 0.45 ? team.hi : team.col,
+      type: 'glow', drag: 0.7, grav: -1.6 });
+  }
+
+  function updateIntro(dt) {
+    const t = Math.max(0, (performance.now() - intro.anchor) / 1000);
+    intro.t = t;
+    if (t >= INTRO_BOW_END) { endIntro(); return; }
+    const blue = player, red = enemy;
+    blue.bow = 0; blue.salute = 0; red.bow = 0; red.salute = 0;
+    blue.x = red.x = 0; blue.yaw = Math.PI; red.yaw = 0;
+    blue.vx = blue.vz = 0; red.vx = red.vz = 0;
+    if (t < INTRO_BOX_END) {
+      // Phase A — both wizards wait inside their team containment boxes
+      intro.phase = 'box'; intro.openK = 0;
+      blue.z = INTRO_BOX_Z; red.z = -INTRO_BOX_Z;
+      if (t > INTRO_BOX_END - 0.4 && !intro.chargeTone) { intro.chargeTone = true; tone(260, 820, 0.34, 'sine', 0.07); }
+    } else if (t < INTRO_ENTER_END) {
+      // Phase B — the boxes shimmer/dissolve upward and both wizards walk into the arena
+      intro.phase = 'enter';
+      const u = (t - INTRO_BOX_END) / (INTRO_ENTER_END - INTRO_BOX_END), e = smooth01(u);
+      blue.z = INTRO_BOX_Z + (INTRO_DUEL_Z - INTRO_BOX_Z) * e;
+      red.z = -INTRO_BOX_Z + (-INTRO_DUEL_Z + INTRO_BOX_Z) * e;
+      if (u > 0.02 && u < 0.985) {
+        blue.vz = -1.7; red.vz = 1.7;
+        blue.walkPhase += dt * 11; red.walkPhase += dt * 11;
+      }
+      intro.openK = smooth01((t - INTRO_BOX_END) / 0.75);
+      if (intro.openK < 1) { emitBoxOpenFx(blue, INTRO_BOX_Z, TEAM_BLUE); emitBoxOpenFx(red, -INTRO_BOX_Z, TEAM_RED); }
+    } else {
+      // Phase C — dueling-club salute, polite bow toward each other, back to battle stance
+      intro.phase = 'bow'; intro.openK = 1;
+      blue.z = INTRO_DUEL_Z; red.z = -INTRO_DUEL_Z;
+      const v = (t - INTRO_ENTER_END) / (INTRO_BOW_END - INTRO_ENTER_END);
+      const sal = v < 0.2 ? smooth01(v / 0.2) : (v < 0.82 ? 1 : 1 - smooth01((v - 0.82) / 0.18));
+      let bow = 0;
+      if (v > 0.24 && v < 0.74) bow = smooth01((v - 0.24) / 0.24);
+      else if (v >= 0.74) bow = 1 - smooth01((v - 0.74) / 0.2);
+      blue.salute = sal; red.salute = sal; blue.bow = bow; red.bow = bow;
+      intro.bowK = bow;
+      if (!intro.greetTone && v > 0.26) {
+        intro.greetTone = true;
+        tone(523.25, 523.25, 0.24, 'sine', 0.085);
+        setTimeout(() => { if (gamePhase === 'intro') tone(659.25, 659.25, 0.24, 'sine', 0.08); }, 170);
+        setTimeout(() => { if (gamePhase === 'intro') tone(783.99, 783.99, 0.32, 'sine', 0.075); }, 340);
+      }
+      if (Math.random() < 0.5 * fxQ) {
+        const f = Math.random() < 0.5 ? blue : red;
+        pushParticle({ x: f.x + (Math.random() - 0.5) * 1.3, y: 1.2 + Math.random() * 1.1, z: f.z + (Math.random() - 0.5) * 0.9,
+          vx: (Math.random() - 0.5) * 0.4, vy: 0.5 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.4,
+          life: 0.7, maxLife: 0.7, size: 0.06 + Math.random() * 0.05, hex: '#ffe6a0', type: 'glow', drag: 0.5, grav: -0.6 });
+      }
+    }
+    updHUD();
+  }
+
+  function endIntro() {
+    intro = null;
+    if (gamePhase !== 'intro') return;
+    const blue = player, red = enemy;
+    blue.x = 0; blue.z = INTRO_DUEL_Z; blue.yaw = Math.PI; blue.vx = 0; blue.vz = 0; blue.bow = 0; blue.salute = 0;
+    red.x = 0; red.z = -INTRO_DUEL_Z; red.yaw = 0; red.vx = 0; red.vz = 0; red.bow = 0; red.salute = 0;
+    gamePhase = 'battle';
+    joyX = 0; joyY = 0; updateJoyVisual();
+    showOnlyScreen('battle-screen');
+    document.getElementById('btn-back').classList.remove('hidden');
+    updHUD();
+    flashScreen('#ffe378', 0.28, 2.3);
+    addRing(blue.x, blue.z, 0.3, 2.5, 0.55, '#ffe378', 0.16, 0.9);
+    addRing(red.x, red.z, 0.3, 2.5, 0.55, '#ffe378', 0.16, 0.9);
+    spawnBurst(0, 1.5, 0, '#ffe378', 22, 5.6, { life: 0.55, size: 0.17, drag: 1.4, grav: 1.2 });
+    showCallout('결투 시작!', `${blue.char.name} vs ${red.char.name}`, '#f0c96d');
+    tone(440, 880, 0.26, 'triangle', 0.13);
+    setTimeout(() => { if (gamePhase === 'battle') tone(660, 1320, 0.22, 'triangle', 0.1); }, 140);
+  }
+
+  // ---------- intro visuals: 3D team containment boxes + team badges/banners ----------
+  function strokeLine3D(x1, y1, z1, x2, y2, z2, color, worldW, alpha) {
+    const a = projectPt(x1, y1, z1), b = projectPt(x2, y2, z2); if (!a || !b) return;
+    ctx.strokeStyle = color; ctx.globalAlpha = Math.min(1, alpha); ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1, worldW * (a.s + b.s) * 0.5);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  function fillQuad3D(p1, p2, p3, p4, style) {
+    const a = projectPt(p1[0], p1[1], p1[2]), b = projectPt(p2[0], p2[1], p2[2]), c = projectPt(p3[0], p3[1], p3[2]), d = projectPt(p4[0], p4[1], p4[2]);
+    if (!a || !b || !c || !d) return;
+    ctx.fillStyle = style;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath(); ctx.fill();
+  }
+  function drawTeamBox(cx, cz, team, al, openK, tt, seed) {
+    if (al <= 0.01) return;
+    const hw = 1.18, y0 = 0.02, H = 3.0 + openK * 0.55;
+    const x0 = cx - hw, x1 = cx + hw, z0 = cz - hw, z1 = cz + hw, yT = y0 + H;
+    // floor beacon + square rings
+    floorPool(cx, cz, 2.15, team.col, 0.34 * al);
+    fillQuad3D([x0, 0.035, z0], [x1, 0.035, z0], [x1, 0.035, z1], [x0, 0.035, z1], rgba(team.col, 0.20 * al));
+    const bs = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    const pulse = 0.85 + 0.15 * Math.sin(tt * 2.4 + seed * 1.7);
+    for (let i = 0; i < 4; i++) {
+      const a = bs[i], b = bs[(i + 1) % 4];
+      strokeLine3D(a[0], 0.05, a[1], b[0], 0.05, b[1], team.hi, 0.085, 0.78 * al * pulse);
+      strokeLine3D(a[0], 0.05, a[1], b[0], 0.05, b[1], '#ffffff', 0.028, 0.8 * al);
+    }
+    // translucent glass panels on camera-facing sides
+    const faces = [
+      [[x1, z0], [x1, z1], 1, 0, x1, cz],
+      [[x0, z1], [x0, z0], -1, 0, x0, cz],
+      [[x1, z1], [x0, z1], 0, 1, cx, z1],
+      [[x0, z0], [x1, z0], 0, -1, cx, z0]
+    ];
+    for (let i = 0; i < faces.length; i++) {
+      const F = faces[i];
+      if ((F[4] - cam.x) * F[2] + (F[5] - cam.z) * F[3] >= 0) continue;
+      const A = F[0], B = F[1];
+      const topMid = projectPt((A[0] + B[0]) * 0.5, yT, (A[1] + B[1]) * 0.5);
+      const botMid = projectPt((A[0] + B[0]) * 0.5, y0, (A[1] + B[1]) * 0.5);
+      if (!topMid || !botMid) continue;
+      const g = ctx.createLinearGradient(topMid.x, topMid.y, botMid.x, botMid.y);
+      g.addColorStop(0, rgba(team.hi, 0.21 * al)); g.addColorStop(0.55, rgba(team.col, 0.09 * al)); g.addColorStop(1, rgba(team.col, 0.035 * al));
+      fillQuad3D([A[0], y0, A[1]], [B[0], y0, B[1]], [B[0], yT, B[1]], [A[0], yT, A[1]], g);
+      const sb = y0 + ((tt * 0.75 + seed * 0.41) % 1) * (H - 0.25);
+      fillQuad3D([A[0], sb, A[1]], [B[0], sb, B[1]], [B[0], sb + 0.2, B[1]], [A[0], sb + 0.2, A[1]], rgba(team.hi, 0.16 * al));
+    }
+    // glowing frame edges (soft team-coloured glow + bright core line)
+    for (let i = 0; i < 4; i++) {
+      const A = bs[i], B = bs[(i + 1) % 4];
+      strokeLine3D(A[0], y0, A[1], B[0], y0, B[1], team.col, 0.075, 0.85 * al);
+      strokeLine3D(A[0], yT, A[1], B[0], yT, B[1], team.col, 0.075, 0.85 * al);
+      strokeLine3D(A[0], y0, A[1], A[0], yT, A[1], team.col, 0.075, 0.8 * al);
+      strokeLine3D(A[0], y0, A[1], B[0], y0, B[1], '#ffffff', 0.026, 0.85 * al);
+      strokeLine3D(A[0], yT, A[1], B[0], yT, B[1], team.hi, 0.026, 0.95 * al);
+      strokeLine3D(A[0], y0, A[1], A[0], yT, A[1], team.hi, 0.026, 0.9 * al);
+    }
+    // corner nodes + energy cap
+    for (let i = 0; i < 4; i++) {
+      const A = bs[i];
+      glow3(A[0], y0, A[1], 0.30, team.hi, 0.75 * al);
+      glow3(A[0], yT, A[1], 0.42, team.hi, 0.9 * al);
+      glow3(A[0], yT, A[1], 0.16, '#ffffff', 0.85 * al);
+    }
+    glow3(cx, yT, cz, 1.25, team.col, 0.26 * al);
+    // rising motes inside the containment field
+    for (let i = 0; i < 6; i++) {
+      const ph = ((tt * 0.5 + i / 6 + seed * 0.23) % 1);
+      const a = i * 1.9 + seed * 1.3 + tt * 0.35;
+      glow3(cx + Math.cos(a) * hw * 0.76, y0 + 0.12 + ph * (H - 0.25), cz + Math.sin(a) * hw * 0.76, 0.09, i % 2 ? team.hi : '#ffffff', 0.7 * al * (0.35 + 0.65 * Math.sin(ph * Math.PI)));
+    }
+  }
+  function drawIntroBoxes() {
+    const tt = globalTime, openK = intro.openK || 0;
+    const al = 1 - smooth01(openK);
+    if (al > 0.01) {
+      drawTeamBox(0, INTRO_BOX_Z, TEAM_BLUE, al, openK, tt, 0);
+      drawTeamBox(0, -INTRO_BOX_Z, TEAM_RED, al, openK, tt, 1);
+    }
+  }
+  function canvasRoundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
+  }
+  function drawTeamPlate(x, y, w, h, team, label, name) {
+    canvasRoundRect(x, y, w, h, h / 2);
+    ctx.fillStyle = 'rgba(6,10,22,0.72)'; ctx.fill();
+    ctx.strokeStyle = team.col; ctx.lineWidth = 2.2; ctx.stroke();
+    const cxDot = x + 22, cyDot = y + h / 2;
+    ctx.fillStyle = team.col; ctx.beginPath(); ctx.arc(cxDot, cyDot, 8, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = team.hi; ctx.beginPath(); ctx.arc(cxDot - 2.4, cyDot - 2.6, 3, 0, 6.2832); ctx.fill();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = team.hi; ctx.font = '900 15px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(label, x + 38, y + h / 2 - 0.5);
+    const lw = (ctx.measureText ? ctx.measureText(label).width : 42) || 42;
+    ctx.fillStyle = '#f7f2e8'; ctx.font = '800 13px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText('· ' + name, x + 38 + lw + 7, y + h / 2, Math.max(24, w - (38 + lw + 7) - 12));
+  }
+  function drawFloatingTeamTag(x, y, z, team, label) {
+    const p = projectPt(x, y, z); if (!p) return;
+    const w = 80, h = 23, sx = p.x - w / 2, sy = p.y - h / 2;
+    canvasRoundRect(sx, sy, w, h, 11.5);
+    ctx.fillStyle = 'rgba(6,10,22,0.66)'; ctx.fill();
+    ctx.strokeStyle = team.col; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.fillStyle = team.col; ctx.beginPath(); ctx.arc(sx + 15, sy + h / 2, 5, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = team.hi; ctx.font = '900 12.5px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, sx + 25, sy + h / 2 + 0.5);
+  }
+  function drawIntroOverlay() {
+    const it = intro.t, ph = intro.phase;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.lineJoin = 'round';
+    const pw = 250, phh = 40, py = 14, gap = 10;
+    drawTeamPlate(vw * 0.5 - gap - pw, py, pw, phh, TEAM_BLUE, TEAM_BLUE.label, intro.blueName);
+    drawTeamPlate(vw * 0.5 + gap, py, pw, phh, TEAM_RED, TEAM_RED.label, intro.redName);
+    let main, sub, col = '#f0c96d', inA;
+    if (ph === 'box') { main = '블루팀 · 레드팀 대기 상자'; sub = '두 마법사가 각자의 팀 상자에서 입장을 기다립니다'; inA = Math.min(1, it / 0.25); }
+    else if (ph === 'enter') { main = '경기장 입장!'; sub = '두 마법사가 결투장 중앙으로 걸어 나옵니다'; inA = Math.min(1, (it - INTRO_BOX_END) / 0.25); }
+    else { main = '서로 인사하고 대결을 시작합니다!'; sub = '인사 · 예의 바른 결투'; col = '#ffe08a'; inA = Math.min(1, (it - INTRO_ENTER_END) / 0.25); }
+    const by = 78;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.globalAlpha = Math.max(0, Math.min(1, inA));
+    ctx.font = '900 25px Hahmlet, Pretendard, "Malgun Gothic", serif';
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(4,6,14,0.85)';
+    ctx.strokeText(main, vw * 0.5, by);
+    ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 18;
+    ctx.fillText(main, vw * 0.5, by);
+    ctx.shadowBlur = 0;
+    ctx.font = '700 13px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(4,6,14,0.8)';
+    ctx.strokeText(sub, vw * 0.5, by + 26);
+    ctx.fillStyle = '#e8eefc'; ctx.fillText(sub, vw * 0.5, by + 26);
+    ctx.globalAlpha = 1;
+    if (ph === 'box') {
+      drawFloatingTeamTag(0, 3.0 + 0.55 + 0.5, INTRO_BOX_Z, TEAM_BLUE, TEAM_BLUE.label);
+      drawFloatingTeamTag(0, 3.0 + 0.55 + 0.5, -INTRO_BOX_Z, TEAM_RED, TEAM_RED.label);
+    } else {
+      drawFloatingTeamTag(player.x, 2.95, player.z, TEAM_BLUE, TEAM_BLUE.label);
+      drawFloatingTeamTag(enemy.x, 2.95, enemy.z, TEAM_RED, TEAM_RED.label);
+    }
+    ctx.restore();
   }
   const clampX = x => Math.max(-ARENA_X + 0.65, Math.min(ARENA_X - 0.65, x));
   const clampZ = z => Math.max(-ARENA_Z + 0.65, Math.min(ARENA_Z - 0.65, z));
@@ -2774,7 +3076,7 @@
   }
 
   function finishDuel(playerWon) {
-    gamePhase='result'; clashState=null;
+    gamePhase='result'; clashState=null; intro=null;
     document.getElementById('clash-panel').classList.add('hidden');
     document.getElementById('battle-screen').classList.add('hidden');
     document.getElementById('result-screen').classList.remove('hidden');
@@ -2874,7 +3176,8 @@
       if (frameMs > 27) fxQ = Math.max(0.55, fxQ - 0.08); else if (frameMs < 18.5) fxQ = Math.min(1, fxQ + 0.05);
     }
     const t = globalTime;
-    if (gamePhase === 'battle') {
+    if (gamePhase === 'intro') { if (intro) updateIntro(rdt); else endIntro(); }
+    else if (gamePhase === 'battle') {
       let mx = joyX, my = joyY;
       if (keys.ArrowLeft || keys.KeyA) mx -= 1; if (keys.ArrowRight || keys.KeyD) mx += 1;
       if (keys.ArrowUp || keys.KeyW) my -= 1; if (keys.ArrowDown || keys.KeyS) my += 1;
@@ -3143,7 +3446,7 @@
     player.char.spells.forEach((id,idx)=>{
       const s=SPELLS[id], b=document.getElementById(`spell-btn-${idx}`), ov=document.getElementById(`cd-ov-${idx}`);
       if (!b||!ov) return; ov.style.height=`${Math.min(100,(player.cds[idx]/s.cd)*100)}%`;
-      b.disabled=player.cds[idx]>0||player.mp<s.cost||player.stun>0;
+      b.disabled=gamePhase==='intro'||player.cds[idx]>0||player.mp<s.cost||player.stun>0;
     });
   }
   function pickRandomUnlockedEnemy() {
@@ -3188,6 +3491,7 @@
   }
   function backToSelect() {
     if (hellActive&&(gamePhase==='battle'||gamePhase==='clash'||gamePhase==='ko')) return;
+    intro=null;
     gamePhase='select'; resetFx(); hellBrain=freshBrain(); hellActive=false;
     document.getElementById('battle-screen').classList.add('hidden');
     document.getElementById('clash-panel').classList.add('hidden');
@@ -3247,32 +3551,58 @@
     enemy = mkFighter(oppCharId, 1);
     resetFx(); playerDmgDealt = 0;
     multiLastSeq = room.seq || 0; multiOutEvents = []; multiReportedWin = false;
-    joyX = 0; joyY = 0; updateJoyVisual(); gamePhase = 'battle';
-    showOnlyScreen('battle-screen');
+    joyX = 0; joyY = 0; updateJoyVisual();
     document.getElementById('hell-pill').classList.add('hidden');
     document.getElementById('btn-back').classList.remove('hidden');
-    buildSpellButtons(); updHUD();
-    showCallout('멀티 대결 시작!', `${room[myS].name} vs ${room[oppS].name}`, '#f0c96d');
-    tone(320, 640, 0.28, 'triangle', 0.12);
+    buildSpellButtons();
+    // Shared clock: the server flips vs → battle at vs_deadline, and the last vs_left both clients saw
+    // maps that instant onto the local performance.now() clock. Both players hit FIGHT! on the same beat.
+    const nowP = performance.now();
+    let anchor = multiVsAnchor; multiVsAnchor = 0;
+    if (!anchor) anchor = nowP;
+    if ((nowP - anchor) / 1000 >= INTRO_BOW_END) {
+      // joined/reconnected after the intro already finished — drop straight into combat
+      intro = null; gamePhase = 'battle';
+      showOnlyScreen('battle-screen');
+      updHUD();
+      showCallout('멀티 대결 시작!', `${room[myS].name} vs ${room[oppS].name}`, '#f0c96d');
+      tone(320, 640, 0.28, 'triangle', 0.12);
+    } else {
+      startIntro(anchor, room[myS].name || TEAM_BLUE.label, room[oppS].name || TEAM_RED.label);
+      showOnlyScreen('__intro__');
+      updHUD();
+    }
 
     multiSyncTimer = setInterval(async () => {
       if (playMode !== 'multi' || !multiRoom || gamePhase === 'result') return;
-      const evs = multiOutEvents.splice(0, 8);
+      const inIntro = gamePhase === 'intro';
+      if (inIntro) multiOutEvents.length = 0;
+      const evs = inIntro ? [] : multiOutEvents.splice(0, 8);
       const st = {
         x: +player.x.toFixed(2), z: +player.z.toFixed(2), yaw: +player.yaw.toFixed(2),
         hp: Math.round(player.hp), maxHp: player.maxHp, mana: Math.round(player.mp),
         shield: +player.shield.toFixed(2), stun: +player.stun.toFixed(2),
         dance: +player.dance.toFixed(2), dot: +player.dot.toFixed(2),
         walking: Math.hypot(player.vx, player.vz) > 0.3, walkPhase: +player.walkPhase.toFixed(2),
-        recoil: +(player.castAnim || 0).toFixed(2), fall: +(player.fallProg || 0).toFixed(2)
+        recoil: +(player.castAnim || 0).toFixed(2), fall: +(player.fallProg || 0).toFixed(2),
+        intro: inIntro ? 1 : 0
       };
       try {
         const r = await apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, since_seq: multiLastSeq, state: st, events: evs });
         if (!r || !r.ok || !r.room) return;
         multiRoom = r.room;
         if (r.room.seq > multiLastSeq) multiLastSeq = r.room.seq;
+        if (r.room.status === 'finished' && gamePhase !== 'result') {
+          const iWon = r.room.winner_side === myS;
+          multiReportedWin = true;
+          intro = null;
+          if (r.account) { currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI(); }
+          finishDuel(iWon);
+          return;
+        }
+        if (gamePhase === 'intro') return; // never let opponent state / damage leak into the intro cinematic
         const os = r.room[oppS].state;
-        if (os && enemy) {
+        if (os && enemy && !os.intro) {
           enemy.x += (os.x - enemy.x) * 0.55;
           enemy.z += (os.z - enemy.z) * 0.55;
           enemy.yaw = os.yaw; enemy.hp = os.hp; enemy.mp = os.mana;
@@ -3286,12 +3616,6 @@
             spawnBurst(ev.x, 1.5, ev.z, sp.hex, 8, 2.5);
           }
         });
-        if (r.room.status === 'finished' && gamePhase !== 'result') {
-          const iWon = r.room.winner_side === myS;
-          multiReportedWin = true;
-          if (r.account) { currentAccount = r.account; applyAccountWins(r.account.wins); updateNetUI(); }
-          finishDuel(iWon);
-        }
       } catch (e) {}
     }, 180);
   }
@@ -3328,14 +3652,17 @@
         resetFx();
         showOnlyScreen('vs-screen'); tone(240, 480, 0.35, 'sawtooth', 0.08);
       }
+      // shared intro clock: server battle starts when vs_deadline passes (compensate half the request RTT)
+      const jitter = Math.min(400, room.__rtt || 0) / 2;
+      multiVsAnchor = performance.now() - jitter + Math.max(0, room.vs_left || 0) * 1000;
     } else if (room.status === 'battle') {
-      if (gamePhase !== 'battle' && gamePhase !== 'clash' && gamePhase !== 'ko') startMultiBattle(room);
+      if (gamePhase !== 'battle' && gamePhase !== 'clash' && gamePhase !== 'ko' && gamePhase !== 'intro') startMultiBattle(room);
     }
   }
   function startMultiPolling() {
     stopMultiLoops();
     multiPollTimer = setInterval(async () => {
-      if (!multiRoom || gamePhase === 'battle' || gamePhase === 'result') return;
+      if (!multiRoom || gamePhase === 'battle' || gamePhase === 'result' || gamePhase === 'intro') return;
       try {
         const r = await apiFetch('api/multi/sync', 'POST', { code: multiRoom.code, since_seq: multiLastSeq });
         if (r && r.ok && r.room) handleMultiRoom(r.room);
@@ -3365,11 +3692,11 @@
       apiFetch('api/multi/leave', 'POST', { code: multiRoom.code }).catch(() => {});
       multiRoom = null; stopMultiLoops();
     }
-    gamePhase = 'mode'; showOnlyScreen('mode-screen'); updateNetUI();
+    gamePhase = 'mode'; intro = null; multiVsAnchor = 0; showOnlyScreen('mode-screen'); updateNetUI();
   });
   document.getElementById('btn-lobby-back').addEventListener('click', () => {
     if (multiRoom) { apiFetch('api/multi/leave', 'POST', { code: multiRoom.code }).catch(() => {}); multiRoom = null; }
-    stopMultiLoops(); gamePhase = 'mode'; showOnlyScreen('mode-screen'); updateNetUI();
+    stopMultiLoops(); gamePhase = 'mode'; intro = null; multiVsAnchor = 0; showOnlyScreen('mode-screen'); updateNetUI();
   });
   document.getElementById('btn-multi-quick').addEventListener('click', async () => {
     const r = await apiFetch('api/multi/quick', 'POST', {});
