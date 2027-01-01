@@ -1069,7 +1069,7 @@
   let rings = [], scorches = [], popups = [];
   let screenFlash = null, hitstop = 0, fxQ = 1, frameMs = 16, lastDt = 0.016;
   const candles = [];
-  for (let i = 0; i < 14; i++) candles.push({ x:(Math.random()-0.5)*13, y:4.3+Math.random()*2.7, z:-8.6+Math.random()*12, phase:Math.random()*Math.PI*2, spd:0.8+Math.random()*0.7 });
+  for (let i = 0; i < 10; i++) candles.push({ x:(Math.random()-0.5)*13, y:4.3+Math.random()*2.7, z:-8.6+Math.random()*12, phase:Math.random()*Math.PI*2, spd:0.8+Math.random()*0.7 });
 
   const freshBrain = () => ({ round:1, wins:0, learn:0.5, moveLeft:0, moveRight:0, moveFwd:0, moveBack:0, shieldsUsed:0, spellsSeen:0 });
   let hellBrain = freshBrain(), hellActive = false;
@@ -1176,56 +1176,115 @@
     ctx.globalAlpha = 1;
   }
 
-  // ---------- solid polygon pipeline ----------
+  // ---------- solid polygon pipeline (smooth organic lighting v3) ----------
   let solid = [];
   let flashK = 0, ambBoost = 0;
   const FOG_R = 20, FOG_G = 28, FOG_B = 52;
   const rgbCache = new Map();
-  function shade(rgb, n, em, fog) {
-    em = em || 0; fog = fog || 0;
-    const dot = Math.max(0, n[0] * lightDir[0] + n[1] * lightDir[1] + n[2] * lightDir[2]);
-    const k = Math.min(1.3, em + ambBoost + (1 - em) * (0.34 + dot * 0.74));
-    const kq = Math.round(k * 24), fq = Math.round(Math.min(0.55, fog) * 24);
-    let key = 0;
-    if (flashK < 0.02) {
-      key = ((rgb[0] << 16 | rgb[1] << 8 | rgb[2]) * 625) + kq * 25 + fq;
-      const hit = rgbCache.get(key); if (hit) return hit;
+  // material presets: sp = specular strength, sh = shininess bucket (8/16/32), rim = torch rim strength
+  const MAT = {
+    cloth:   { sp: 0.05, sh: 8,  rim: 0.16 },
+    robe:    { sp: 0.07, sh: 8,  rim: 0.21 },
+    skin:    { sp: 0.13, sh: 16, rim: 0.10 },
+    hair:    { sp: 0.22, sh: 16, rim: 0.26 },
+    leather: { sp: 0.20, sh: 16, rim: 0.15 },
+    metal:   { sp: 0.70, sh: 32, rim: 0.28 },
+    wood:    { sp: 0.11, sh: 16, rim: 0.14 },
+    stone:   { sp: 0.035, sh: 8, rim: 0.075 },
+    eye:     { sp: 0.48, sh: 32, rim: 0.0 },
+    flat:    { sp: 0.0,  sh: 8,  rim: 0.0 }
+  };
+  // soft directional light rig: cool moonlit sky + warm brazier bounce + torch rim + specular glint
+  function shadePoly(rgb, nx, ny, nz, vx, vy, vz, em, fog, mt, ao) {
+    let ndl = nx * lightDir[0] + ny * lightDir[1] + nz * lightDir[2];
+    const nd = ndl > 0 ? ndl : 0;
+    const nq = (nd * 10) | 0;                 // 0..10
+    const hq = (((ny + 1) * 3) | 0);          // 0..6 (hemisphere)
+    const aq = (ao * 8) | 0;                  // 0..8 (contact AO)
+    let eq = ((em + ambBoost) * 10) | 0; if (eq > 14) eq = 14; if (eq < 0) eq = 0;
+    const fq = (Math.min(0.55, fog) * 24) | 0;
+    let sp = 0, rim = 0, sq = 0, rq = 0;
+    if (mt) {
+      if (mt.sp > 0 && em < 0.82) {
+        let hx = lightDir[0] + vx, hy = lightDir[1] + vy, hz = lightDir[2] + vz;
+        const hl = Math.hypot(hx, hy, hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+        const nh = nx * hx + ny * hy + nz * hz;
+        if (nh > 0.02) {
+          const n2 = nh * nh, n4 = n2 * n2, n8 = n4 * n4;
+          const pw = mt.sh <= 8 ? n8 : mt.sh <= 16 ? n8 * n8 : n8 * n8 * n8 * n8 * n8;
+          sp = pw * mt.sp * (1 - em * 1.15);
+        }
+      }
+      if (mt.rim > 0 && em < 0.75) {
+        let nv = nx * vx + ny * vy + nz * vz; if (nv > 0) nv = -nv; // keep magnitude
+        let fr = 1 - Math.abs(nv); if (fr < 0) fr = 0;
+        rim = fr * fr * fr * mt.rim * (1 - em * 0.9);
+      }
+      sq = sp * 16 | 0; if (sq > 15) sq = 15;
+      rq = rim * 15 | 0; if (rq > 15) rq = 15;
     }
-    const kk = kq / 24, ff = fq / 24;
-    let r = rgb[0] * kk, g = rgb[1] * kk, b = rgb[2] * kk;
-    r += (FOG_R - r) * ff; g += (FOG_G - g) * ff; b += (FOG_B - b) * ff;
+    const key = ((((((rgb[0] << 16 | rgb[1] << 8 | rgb[2]) * 15 + eq) * 16 + fq) * 16 + nq) * 8 + hq) * 16 + aq) * 16 * 16 + sq * 16 + rq;
+    if (flashK < 0.02) { const hit = rgbCache.get(key); if (hit) return hit; }
+    const emV = eq / 10, ndV = nq / 10, aoV = aq / 8, fqV = fq / 24, hV = hq / 3 - 1;
+    const eLim = emV > 1 ? 1 : emV;
+    const k = emV + (1 - eLim) * (0.36 + ndV * 0.64) * aoV;
+    let r = rgb[0] * k, g = rgb[1] * k, b = rgb[2] * k;
+    // hemisphere: cool silver-blue from above, warm candle bounce from below
+    const sky = (hV > 0 ? hV : 0) * 0.20 * aoV * (1 - eLim);
+    const gnd = (hV < 0 ? -hV : 0) * 0.15 * aoV;
+    r += 56 * sky + 128 * gnd; g += 84 * sky + 66 * gnd; b += 148 * sky + 30 * gnd;
+    // specular glint + torch rim highlight
+    const spV = sq / 16, rmV = rq / 15;
+    r += 255 * spV + 255 * rmV; g += 242 * spV + 178 * rmV; b += 216 * spV + 104 * rmV;
+    // night fog
+    r += (FOG_R - r) * fqV; g += (FOG_G - g) * fqV; b += (FOG_B - b) * fqV;
     if (flashK > 0.02) { r += (255 - r) * flashK; g += (255 - g) * flashK; b += (255 - b) * flashK; }
-    const s = 'rgb(' + Math.round(Math.min(255, r)) + ',' + Math.round(Math.min(255, g)) + ',' + Math.round(Math.min(255, b)) + ')';
-    if (flashK < 0.02 && rgbCache.size < 6000) rgbCache.set(key, s);
+    const s = 'rgb(' + (r > 255 ? 255 : r < 0 ? 0 : Math.round(r)) + ',' + (g > 255 ? 255 : g < 0 ? 0 : Math.round(g)) + ',' + (b > 255 ? 255 : b < 0 ? 0 : Math.round(b)) + ')';
+    if (flashK < 0.02 && rgbCache.size < 14000) rgbCache.set(key, s);
     return s;
   }
-  function addPoly(pts, rgb, em, al, stroke) {
+  function addPoly(pts, rgb, em, al, stroke, mt, ao, seal) {
     const n = pts.length; if (n < 3) return;
     const sp = new Array(n);
     for (let i = 0; i < n; i++) { const q = projectPt(pts[i][0], pts[i][1], pts[i][2]); if (!q) return; sp[i] = q; }
     const ux = pts[1][0] - pts[0][0], uy = pts[1][1] - pts[0][1], uz = pts[1][2] - pts[0][2];
     const wx = pts[2][0] - pts[0][0], wy = pts[2][1] - pts[0][1], wz = pts[2][2] - pts[0][2];
     let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-    const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    let nl = Math.hypot(nx, ny, nz); if (nl < 1e-8) return; nx /= nl; ny /= nl; nz /= nl;
     let mx = 0, my = 0, mz = 0, dep = 0;
     for (let i = 0; i < n; i++) { mx += pts[i][0]; my += pts[i][1]; mz += pts[i][2]; dep += sp[i].depth; }
     mx /= n; my /= n; mz /= n; dep /= n;
-    if (nx * (mx - cam.x) + ny * (my - cam.y) + nz * (mz - cam.z) > 0) { nx = -nx; ny = -ny; nz = -nz; }
+    let dx = mx - cam.x, dy = my - cam.y, dz = mz - cam.z;
+    const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+    if (nx * dx + ny * dy + nz * dz > 0) { nx = -nx; ny = -ny; nz = -nz; }
     const fog = Math.max(0, (dep - 9) * 0.022);
-    solid.push({ t: 0, depth: dep, pts: sp, fill: shade(rgb, [nx, ny, nz], em || 0, fog), al: al === undefined ? 1 : al, stroke: stroke || null });
+    const fill = shadePoly(rgb, nx, ny, nz, dx, dy, dz, em || 0, fog, mt || MAT.stone, ao === undefined ? 1 : ao);
+    if (seal) {
+      // crack-free silhouette: nudge every vertex ~0.45px outward from the centroid so neighbouring
+      // smooth facets overlap slightly instead of leaving anti-aliased hairline seams
+      let cx = 0, cy = 0;
+      for (let i = 0; i < n; i++) { cx += sp[i].x; cy += sp[i].y; }
+      cx /= n; cy /= n;
+      const pad = dep < 6 ? 0.55 : 0.42;
+      for (let i = 0; i < n; i++) {
+        const q = sp[i]; let ox = q.x - cx, oy = q.y - cy; const ol = Math.hypot(ox, oy);
+        if (ol > 0.25) { const k2 = pad / ol; q.x += ox * k2; q.y += oy * k2; }
+      }
+    }
+    solid.push({ t: 0, depth: dep, pts: sp, fill: fill, al: al === undefined ? 1 : al, stroke: stroke || null });
   }
-  function addQuad(v0, v1, v2, v3, rgb, em, al, stroke) { addPoly([v0, v1, v2, v3], rgb, em, al, stroke); }
-  function addBox(cx, cy, cz, sx, sy, sz, rgb, yaw, em, al, stroke) {
+  function addQuad(v0, v1, v2, v3, rgb, em, al, stroke, mt, ao, seal) { addPoly([v0, v1, v2, v3], rgb, em, al, stroke, mt, ao, seal); }
+  function addBox(cx, cy, cz, sx, sy, sz, rgb, yaw, em, al, stroke, mt) {
     yaw = yaw || 0; const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5, c = Math.cos(yaw), s = Math.sin(yaw);
     const xf = (lx, ly, lz) => [cx + lx * c + lz * s, cy + ly, cz - lx * s + lz * c];
     const v000 = xf(-hx, -hy, -hz), v100 = xf(hx, -hy, -hz), v110 = xf(hx, hy, -hz), v010 = xf(-hx, hy, -hz);
     const v001 = xf(-hx, -hy, hz), v101 = xf(hx, -hy, hz), v111 = xf(hx, hy, hz), v011 = xf(-hx, hy, hz);
-    addQuad(v001, v101, v111, v011, rgb, em, al, stroke);
-    addQuad(v100, v000, v010, v110, rgb, em, al, stroke);
-    addQuad(v011, v111, v110, v010, rgb, em, al, stroke);
-    addQuad(v000, v100, v101, v001, rgb, em, al, stroke);
-    addQuad(v101, v100, v110, v111, rgb, em, al, stroke);
-    addQuad(v000, v001, v011, v010, rgb, em, al, stroke);
+    addQuad(v001, v101, v111, v011, rgb, em, al, stroke, mt || MAT.stone);
+    addQuad(v100, v000, v010, v110, rgb, em, al, stroke, mt || MAT.stone);
+    addQuad(v011, v111, v110, v010, rgb, em, al, stroke, mt || MAT.stone);
+    addQuad(v000, v100, v101, v001, rgb, em, al, stroke, mt || MAT.stone);
+    addQuad(v101, v100, v110, v111, rgb, em, al, stroke, mt || MAT.stone);
+    addQuad(v000, v001, v011, v010, rgb, em, al, stroke, mt || MAT.stone);
   }
   function addLimb(ax, ay, az, bx, by, bz, ra, rb, rgb, em, sides, al) {
     sides = sides || 4; em = em || 0;
@@ -1263,8 +1322,112 @@
     const r = rx * p.s; if (r < 1) return;
     solid.push({ t: 2, depth: p.depth + 0.02, x: p.x, y: p.y, rx: r, ry: r * poolPersp, al: alpha || 0.5 });
   }
+  // ---------- smooth mesh generators (pure geometry, emit receives convex polygons) ----------
+  // emit(pts, rgb, em, al, mt, ao)
+  function meshLathe(emit, prof, rgb, o) {
+    o = o || {};
+    const segs = o.segs || 12, cx = o.cx || 0, cz = o.cz || 0, rz = o.rz === undefined ? 1 : o.rz;
+    const nP = prof.length; if (nP < 2) return;
+    const rings = new Array(nP);
+    for (let i = 0; i < nP; i++) {
+      const e = prof[i], y = e[0], r = e[1];
+      const ox = e[2] || 0, oz = e[3] || 0, rs = e[4] === undefined ? 1 : e[4];
+      const ring = new Array(segs);
+      const foldK = o.foldK ? o.foldK[i] : 1, waveK = o.waveK ? o.waveK[i] : 1;
+      for (let j = 0; j < segs; j++) {
+        const a = (j / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        let m = 1;
+        if (o.fold) m += o.fold * foldK * Math.sin(a * (o.folds || 6) + (o.phase || 0) + i * 0.22);
+        let yy = y;
+        if (o.wave) yy += o.wave * waveK * Math.sin(a * (o.folds || 6) + (o.wavePhase || 0) + i * 0.3);
+        let zz = sa * r * m * rz * rs;
+        if (o.zFlat && sa > 0) zz *= 1 - o.zFlat * sa;
+        ring[j] = [cx + ox + ca * r * m, yy, cz + oz + zz];
+      }
+      rings[i] = ring;
+    }
+    for (let i = 0; i < nP - 1; i++) {
+      const A = rings[i], B = rings[i + 1];
+      let ao = 1; if (o.aoFn) ao = (o.aoFn(prof[i][0]) + o.aoFn(prof[i + 1][0])) * 0.5;
+      for (let j = 0; j < segs; j++) {
+        const k = j + 1 === segs ? 0 : j + 1;
+        let col = rgb;
+        if (o.tint) { const tc = o.tint(i, j, prof[i][0], ((j + 0.5) / segs) * Math.PI * 2); if (tc) col = tc; }
+        const em = o.emFn ? o.emFn(i, j) : (o.em || 0);
+        emit([A[j], A[k], B[k], B[j]], col, em, o.al, o.mt, ao);
+      }
+    }
+    if (o.capB) emit(rings[0].slice().reverse(), o.capCol || rgb, o.em || 0, o.al, o.mt, o.aoFn ? o.aoFn(prof[0][0]) : 1);
+    if (o.capT) emit(rings[nP - 1], o.capCol || rgb, o.em || 0, o.al, o.mt, o.aoFn ? o.aoFn(prof[nP - 1][0]) : 1);
+  }
+  function meshEllipsoid(emit, cx, cy, cz, rx, ry, rz, rgb, o) {
+    o = o || {};
+    const n = o.rings || 5, prof = new Array(n + 1);
+    for (let i = 0; i <= n; i++) {
+      const a = -Math.PI / 2 + (i / n) * Math.PI;
+      const s = Math.cos(a);
+      prof[i] = [cy + Math.sin(a) * ry, Math.max(0.008, s * rx)];
+    }
+    meshLathe(emit, prof, rgb, { segs: o.segs || 10, cx: cx, cz: cz, rz: rz / rx, em: o.em, al: o.al, mt: o.mt, aoFn: o.aoFn, tint: o.tint, zFlat: o.zFlat, fold: o.fold, folds: o.folds, phase: o.phase, foldK: o.foldK });
+  }
+  function meshTube(emit, pts, radii, rgb, o) {
+    o = o || {};
+    const n = pts.length; if (n < 2) return;
+    const segs = o.segs || 8;
+    let prevRing = null, prevAo = 1;
+    for (let i = 0; i < n; i++) {
+      let tx, ty, tz;
+      if (i === 0) { tx = pts[1][0] - pts[0][0]; ty = pts[1][1] - pts[0][1]; tz = pts[1][2] - pts[0][2]; }
+      else if (i === n - 1) { tx = pts[n - 1][0] - pts[n - 2][0]; ty = pts[n - 1][1] - pts[n - 2][1]; tz = pts[n - 1][2] - pts[n - 2][2]; }
+      else { tx = pts[i + 1][0] - pts[i - 1][0]; ty = pts[i + 1][1] - pts[i - 1][1]; tz = pts[i + 1][2] - pts[i - 1][2]; }
+      let tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+      let ax = 0, ay = 1, az = 0;
+      if (Math.abs(ty) > 0.88) { ax = 1; ay = 0; az = 0; }
+      let n1x = ty * az - tz * ay, n1y = tz * ax - tx * az, n1z = tx * ay - ty * ax;
+      let n1l = Math.hypot(n1x, n1y, n1z) || 1; n1x /= n1l; n1y /= n1l; n1z /= n1l;
+      const n2x = ty * n1z - tz * n1y, n2y = tz * n1x - tx * n1z, n2z = tx * n1y - ty * n1x;
+      const rad = Array.isArray(radii) ? radii[i] : radii;
+      const ring = new Array(segs);
+      for (let j = 0; j < segs; j++) {
+        const a = (j / segs) * Math.PI * 2, ca = Math.cos(a) * rad, sa = Math.sin(a) * rad;
+        ring[j] = [pts[i][0] + n1x * ca + n2x * sa, pts[i][1] + n1y * ca + n2y * sa, pts[i][2] + n1z * ca + n2z * sa];
+      }
+      const ao = o.aoFn ? o.aoFn(i, pts[i]) : 1;
+      if (prevRing) {
+        for (let j = 0; j < segs; j++) {
+          const k = j + 1 === segs ? 0 : j + 1;
+          const col = o.tint ? (o.tint(i, j) || rgb) : rgb;
+          emit([prevRing[j], prevRing[k], ring[k], ring[j]], col, o.em || 0, o.al, o.mt, (ao + prevAo) * 0.5);
+        }
+      } else if (o.cap0) {
+        emit(ring.slice().reverse(), o.capCol || rgb, o.em || 0, o.al, o.mt, ao);
+      }
+      if (i === n - 1 && o.cap1) emit(ring, o.capCol || rgb, o.em || 0, o.al, o.mt, ao);
+      prevRing = ring; prevAo = ao;
+    }
+  }
+  function meshDisc(emit, cx, cy, cz, rx, ry, rgb, o) {
+    o = o || {};
+    const segs = o.segs || 8, rot = o.rot || 0, cr = Math.cos(rot), sr = Math.sin(rot), pts = new Array(segs);
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2, lx = Math.cos(a) * rx, ly = Math.sin(a) * ry;
+      pts[j] = [cx + lx * cr - ly * sr, cy + lx * sr + ly * cr, cz];
+    }
+    emit(pts, rgb, o.em || 0, o.al, o.mt, o.ao === undefined ? 1 : o.ao);
+  }
+  function meshStrip(emit, L, R, rgb, o) {
+    o = o || {};
+    for (let i = 0; i < L.length - 1; i++) {
+      const col = o.tint ? (o.tint(i) || rgb) : rgb;
+      const em = o.emFn ? o.emFn(i) : (o.em || 0);
+      emit([L[i], R[i], R[i + 1], L[i + 1]], col, em, o.al, o.mt, o.aoFn ? o.aoFn(i) : 1);
+    }
+  }
+  const emitWorld = (pts, rgb, em, al, mt, ao) => addPoly(pts, rgb, em, al, null, mt, ao, true);
   function drawSolids() {
     solid.sort((a, b) => b.depth - a.depth);
+    ctx.lineJoin = 'round';
     for (let i = 0; i < solid.length; i++) {
       const it = solid[i];
       if (it.t === 0) {
@@ -1325,7 +1488,7 @@
   (function initStars() {
     let seed = 20270101;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-    for (let i = 0; i < 170; i++) {
+    for (let i = 0; i < 96; i++) {
       const az = rnd() * Math.PI * 2, el = 0.05 + rnd() * 1.15;
       STARS.push({ dx: Math.sin(az) * Math.cos(el), dy: Math.sin(el), dz: -Math.cos(az) * Math.cos(el), sz: 0.7 + rnd() * 1.9, ph: rnd() * 6.28, big: rnd() < 0.16, warm: rnd() < 0.3 });
     }
@@ -1446,60 +1609,106 @@
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // ---------- hall ----------
+  // ---------- hall (smooth gothic architecture v3) ----------
+  function archTop(w, n) {
+    const pts = [], nn = n || 5;
+    for (let i = 0; i <= nn; i++) {
+      const u = i / nn;
+      pts.push([w.c - w.hw * (1 - u), w.spring + (w.apex - w.spring) * Math.pow(Math.sin(u * Math.PI * 0.5), 0.82)]);
+    }
+    for (let i = nn - 1; i >= 0; i--) {
+      const u = i / nn;
+      pts.push([w.c + w.hw * (1 - u), w.spring + (w.apex - w.spring) * Math.pow(Math.sin(u * Math.PI * 0.5), 0.82)]);
+    }
+    return pts;
+  }
   function wallWithWindows(axis, fixed, a0, a1, wins, rgb, rgb2) {
     const P = (a, y) => axis === 'x' ? [a, y, fixed] : [fixed, y, a];
-    const minY = 2.0;
-    addQuad(P(a0, 0), P(a1, 0), P(a1, minY), P(a0, minY), rgb2, 0.1, 1);
+    const minY = 2.0, archN = 3;
+    addQuad(P(a0, 0), P(a1, 0), P(a1, minY), P(a0, minY), rgb2, 0.1, 1, null, MAT.stone);
     const sorted = wins.slice().sort((a, b) => a.c - b.c);
     let prev = a0;
     for (let i = 0; i < sorted.length; i++) {
       const w = sorted[i], l = w.c - w.hw, r = w.c + w.hw;
-      if (l > prev + 0.01) addQuad(P(prev, minY), P(l, minY), P(l, WTOP), P(prev, WTOP), rgb, 0.06, 1);
-      if (w.sill > minY + 0.01) addQuad(P(l, minY), P(r, minY), P(r, w.sill), P(l, w.sill), rgb, 0.06, 1);
-      addPoly([P(l, w.spring), P(l, w.apex), P(w.c, w.apex)], rgb, 0.06, 1);
-      addPoly([P(r, w.spring), P(w.c, w.apex), P(r, w.apex)], rgb, 0.06, 1);
-      if (w.apex < WTOP - 0.01) addQuad(P(l, w.apex), P(r, w.apex), P(r, WTOP), P(l, WTOP), rgb, 0.06, 1);
+      if (l > prev + 0.01) addQuad(P(prev, minY), P(l, minY), P(l, WTOP), P(prev, WTOP), rgb, 0.06, 1, null, MAT.stone);
+      if (w.sill > minY + 0.01) addQuad(P(l, minY), P(r, minY), P(r, w.sill), P(l, w.sill), rgb, 0.06, 1, null, MAT.stone);
+      const top = archTop(w, archN);
+      const leftPoly = [P(l, WTOP), P(l, w.spring)];
+      for (let k = 1; k <= archN; k++) leftPoly.push(P(top[k][0], top[k][1]));
+      leftPoly.push(P(w.c, WTOP));
+      addPoly(leftPoly, rgb, 0.06, 1, null, MAT.stone);
+      const rightPoly = [P(w.c, WTOP), P(w.c, w.apex)];
+      for (let k = archN + 1; k < top.length; k++) rightPoly.push(P(top[k][0], top[k][1]));
+      rightPoly.push(P(r, w.spring), P(r, WTOP));
+      addPoly(rightPoly, rgb, 0.06, 1, null, MAT.stone);
+      // carved stone arch frame (slightly lighter moulding hugging the arch) — far wall only
+      const fOff = axis === 'x' ? 0.05 : (fixed < 0 ? 0.05 : -0.05);
+      const FP = (a, y) => axis === 'x' ? [a, y, fixed + fOff] : [fixed + fOff, y, a];
+      if (axis === 'x') {
+        for (let k = 0; k < top.length - 1; k++) {
+          const t0 = top[k], t1 = top[k + 1];
+          const y0 = t0[1] + 0.02, y1 = t1[1] + 0.02;
+          addQuad(FP(t0[0], y0), FP(t1[0], y1), FP(t1[0], y1 + 0.14), FP(t0[0], y0 + 0.14), [86, 90, 124], 0.12, 1, null, MAT.stone);
+        }
+      }
+      addQuad(FP(l, w.sill), FP(r, w.sill), FP(r, w.sill + 0.12), FP(l, w.sill + 0.12), [86, 90, 124], 0.14, 1, null, MAT.stone);
       // dark tracery mullions (thin quad strips)
       const mOff = axis === 'x' ? fixed + 0.06 : fixed + (fixed < 0 ? 0.06 : -0.06);
       const mP = (a, y) => axis === 'x' ? [a, y, mOff] : [mOff, y, a];
       const mcol = [22, 24, 40];
-      addQuad(mP(w.c - 0.05, w.sill), mP(w.c + 0.05, w.sill), mP(w.c + 0.05, w.spring + (w.apex - w.spring) * 0.7), mP(w.c - 0.05, w.spring + (w.apex - w.spring) * 0.7), mcol, 0.05, 0.85);
+      addQuad(mP(w.c - 0.045, w.sill), mP(w.c + 0.045, w.sill), mP(w.c + 0.045, w.spring + (w.apex - w.spring) * 0.62), mP(w.c - 0.045, w.spring + (w.apex - w.spring) * 0.62), mcol, 0.05, 0.85);
       const ty1 = w.sill + (w.spring - w.sill) * 0.36, ty2 = w.sill + (w.spring - w.sill) * 0.7;
-      addQuad(mP(l, ty1 - 0.045), mP(r, ty1 - 0.045), mP(r, ty1 + 0.045), mP(l, ty1 + 0.045), mcol, 0.05, 0.8);
-      addQuad(mP(l, ty2 - 0.045), mP(r, ty2 - 0.045), mP(r, ty2 + 0.045), mP(l, ty2 + 0.045), mcol, 0.05, 0.8);
+      addQuad(mP(l, ty1 - 0.04), mP(r, ty1 - 0.04), mP(r, ty1 + 0.04), mP(l, ty1 + 0.04), mcol, 0.05, 0.8);
+      addQuad(mP(l, ty2 - 0.04), mP(r, ty2 - 0.04), mP(r, ty2 + 0.04), mP(l, ty2 + 0.04), mcol, 0.05, 0.8);
       prev = r;
     }
-    if (a1 > prev + 0.01) addQuad(P(prev, minY), P(a1, minY), P(a1, WTOP), P(prev, WTOP), rgb, 0.06, 1);
+    if (a1 > prev + 0.01) addQuad(P(prev, minY), P(a1, minY), P(a1, WTOP), P(prev, WTOP), rgb, 0.06, 1, null, MAT.stone);
   }
   function addBanner(cx, topY, z, w, len, field, trim, phase) {
-    const rows = 5, cols = 3, t = globalTime, grid = [];
+    const rows = 4, cols = 3, t = globalTime, grid = [];
     for (let r = 0; r <= rows; r++) {
       const ry = r / rows, row = [];
       for (let ci = 0; ci < cols; ci++) {
         const v = ci / (cols - 1) - 0.5;
         const wv = Math.sin(t * 2.1 + ry * 3.6 + phase) * 0.1 * ry + Math.sin(t * 3.6 + ry * 5.2 + v * 3.1 + phase) * 0.05 * ry;
-        const notch = (r === rows && ci === 1) ? 0.36 : 0;
+        const notch = (r === rows && (ci === 1 || ci === 2)) ? 0.34 : 0;
         row.push([cx + v * w * (1 + ry * 0.05), topY - ry * len + notch, z + wv]);
       }
       grid.push(row);
     }
     for (let r = 0; r < rows; r++) for (let ci = 0; ci < cols - 1; ci++) {
       const isTrim = (r === rows - 1 || r === 0);
-      addQuad(grid[r][ci], grid[r][ci + 1], grid[r + 1][ci + 1], grid[r + 1][ci], isTrim ? trim : field, isTrim ? 0.24 : 0.09, 1);
+      const shade = (ci % 2 === 0) ? 1.0 : 0.82;   // soft drapery fold shading
+      const col = isTrim ? trim : mulcB(field, shade);
+      addQuad(grid[r][ci], grid[r][ci + 1], grid[r + 1][ci + 1], grid[r + 1][ci], col, isTrim ? 0.24 : 0.08, 1, null, MAT.cloth, 0.92 + 0.08 * (1 - r / rows), true);
     }
     const ey = topY - len * 0.4, ez = z + 0.1;
-    addPoly([[cx, ey + 0.46, ez], [cx + 0.32, ey, ez], [cx, ey - 0.46, ez], [cx - 0.32, ey, ez]], trim, 0.3, 1);
-    addPoly([[cx, ey + 0.26, ez + 0.02], [cx + 0.18, ey, ez + 0.02], [cx, ey - 0.26, ez + 0.02], [cx - 0.18, ey, ez + 0.02]], field, 0.12, 1);
+    addPoly([[cx, ey + 0.46, ez], [cx + 0.32, ey, ez], [cx, ey - 0.46, ez], [cx - 0.32, ey, ez]], trim, 0.3, 1, null, MAT.cloth, 1, true);
+    addPoly([[cx, ey + 0.26, ez + 0.02], [cx + 0.18, ey, ez + 0.02], [cx, ey - 0.26, ez + 0.02], [cx - 0.18, ey, ez + 0.02]], field, 0.12, 1, null, MAT.cloth, 1, true);
+  }
+  const mulcB = (a, k) => [Math.round(a[0] * k), Math.round(a[1] * k), Math.round(a[2] * k)];
+  function flutedColumn(cx, cz, y0, y1, r0, r1, rgb, segs, em) {
+    const h = y1 - y0, prof = [
+      [y0, r0 * 1.18], [y0 + h * 0.06, r0 * 0.94], [y0 + h * 0.5, (r0 + r1) * 0.46], [y1 - h * 0.02, r1 * 1.2]
+    ];
+    meshLathe(emitWorld, prof, rgb, { cx: cx, cz: cz, segs: segs, fold: 0.055, folds: Math.max(4, (segs / 2) | 0), em: em, mt: MAT.stone, aoFn: (y) => 0.72 + 0.28 * Math.min(1, Math.max(0, (y - y0) / 1.6)) });
+  }
+  function bowlBrazier(b, segs) {
+    const metal = [172, 136, 68], metalD = [124, 96, 48];
+    meshLathe(emitWorld, [[0.0, 0.34], [0.14, 0.18], [0.86, 0.11], [0.98, 0.21]], metalD, { cx: b.x, cz: b.z, segs: segs, em: 0.15, mt: MAT.metal });
+    meshLathe(emitWorld, [[0.98, 0.20], [1.16, 0.44], [1.36, 0.50]], metal, { cx: b.x, cz: b.z, segs: segs, em: 0.22, mt: MAT.metal });
+    // glowing coals (emissive disc)
+    meshLathe(emitWorld, [[1.33, 0.46]], [255, 186, 84], { cx: b.x, cz: b.z, segs: segs, em: 0.95, mt: MAT.flat, capT: true, capCol: [255, 214, 120] });
   }
   function buildHall() {
-    const t = globalTime;
     const stone = [58, 62, 92], stoneD = [40, 42, 64], stoneL = [72, 76, 108], trimG = [212, 170, 66];
-    // floor
-    addQuad([-HX, 0, ZF], [HX, 0, ZF], [HX, 0, 12], [-HX, 0, 12], [30, 34, 54], 0.1, 1);
-    for (let ix = 0; ix < 6; ix++) for (let iz = 0; iz < 6; iz++) {
-      const x0 = -6.3 + ix * 2.1, z0 = -7.5 + iz * 2.5, l = (ix + iz) % 2 === 0;
-      addQuad([x0, 0.012, z0], [x0 + 2.1, 0.012, z0], [x0 + 2.1, 0.012, z0 + 2.5], [x0, 0.012, z0 + 2.5], l ? [62, 66, 92] : [42, 44, 66], 0.1, 1);
+    const bgPhase = gamePhase === 'select' || gamePhase === 'vs' || gamePhase === 'mode' || gamePhase === 'lobby';
+    const HQ = bgPhase ? 0 : (fxQ > 0.82 ? 2 : fxQ > 0.66 ? 1 : 0);
+    // marble floor (subtle warm/cool tiles)
+    addQuad([-HX, 0, ZF], [HX, 0, ZF], [HX, 0, 12], [-HX, 0, 12], [30, 34, 54], 0.1, 1, null, MAT.stone);
+    for (let ix = 0; ix < 4; ix++) for (let iz = 0; iz < 4; iz++) {
+      const x0 = -6.3 + ix * 3.15, z0 = -7.5 + iz * 3.75, l = (ix + iz) % 2 === 0;
+      addQuad([x0, 0.012, z0], [x0 + 3.15, 0.012, z0], [x0 + 3.15, 0.012, z0 + 3.75], [x0, 0.012, z0 + 3.75], l ? [64, 68, 96] : [42, 44, 68], 0.1, 1, null, MAT.stone);
     }
     // gold arena border
     const by = 0.04;
@@ -1507,45 +1716,38 @@
     addQuad([-6.45, by, 7.35], [6.45, by, 7.35], [6.45, by, 7.65], [-6.45, by, 7.65], trimG, 0.36, 1);
     addQuad([-6.45, by, -7.65], [-6.15, by, -7.65], [-6.15, by, 7.65], [-6.45, by, 7.65], trimG, 0.36, 1);
     addQuad([6.15, by, -7.65], [6.45, by, -7.65], [6.45, by, 7.65], [6.15, by, 7.65], trimG, 0.36, 1);
-    // inner dais ring line
+    // inner dais ring line (two soft arcs of inlaid gold)
     addQuad([-4.6, 0.03, -5.8], [4.6, 0.03, -5.8], [4.6, 0.03, -5.72], [-4.6, 0.03, -5.72], [150, 130, 90], 0.24, 0.7);
     addQuad([-4.6, 0.03, 5.72], [4.6, 0.03, 5.72], [4.6, 0.03, 5.8], [-4.6, 0.03, 5.8], [150, 130, 90], 0.24, 0.7);
-    // walls
+    // walls with smooth gothic arches
     wallWithWindows('x', ZF, -HX, HX, farWins, stone, stoneD);
     wallWithWindows('z', -HX, ZF, 12, sideWins, stone, stoneD);
     wallWithWindows('z', HX, ZF, 12, sideWins, stone, stoneD);
-    // cornice
+    // cornice (beveled stone band)
     addBox(0, WTOP + 0.14, ZF + 0.18, HX * 2 + 0.6, 0.3, 0.72, stoneL, 0, 0.1);
     addBox(-HX + 0.18, WTOP + 0.14, 0.7, 0.72, 0.3, 23.2, stoneL, 0, 0.1);
     addBox(HX - 0.18, WTOP + 0.14, 0.7, 0.72, 0.3, 23.2, stoneL, 0, 0.1);
-    // far-wall pilasters
+    // far-wall fluted pillars (smooth cylindrical shafts + capitals)
     const pilX = [-7.8, -2.9, 2.9, 7.8];
-    for (let i = 0; i < pilX.length; i++) {
-      addBox(pilX[i], WTOP * 0.5, ZF + 0.3, 0.6, WTOP, 0.56, stoneL, 0, 0.11);
-    }
-    // side pilasters
+    for (let i = 0; i < pilX.length; i++) flutedColumn(pilX[i], ZF + 0.30, 0, WTOP, 0.34, 0.30, stoneL, HQ === 2 ? 7 : HQ === 1 ? 6 : 5, 0.10);
+    // side fluted pillars (lighter budget)
     const pilZ = [-8.45, -1.65, 5.9];
-    for (let s = -1; s <= 1; s += 2) for (let i = 0; i < pilZ.length; i++) {
-      addBox(s * (HX - 0.3), WTOP * 0.5, pilZ[i], 0.56, WTOP, 0.62, stoneL, 0, 0.11);
-    }
-    // corner towers
+    for (let s = -1; s <= 1; s += 2) for (let i = 0; i < pilZ.length; i++) flutedColumn(s * (HX - 0.30), pilZ[i], 0, WTOP, 0.32, 0.28, stoneL, HQ === 2 ? 5 : 4, 0.10);
+    // corner towers (smooth tapered spires)
     for (let s = -1; s <= 1; s += 2) {
       const tx0 = s * 8.35, tz0 = ZF + 0.95;
-      addPrismG(tx0, tz0, 0, 7.5, 0.66, 0.58, 6, stoneL, 0.09, false, false);
-      addPrismG(tx0, tz0, 7.5, 7.78, 0.78, 0.74, 6, stone, 0.1, true, false);
-      addPrismG(tx0, tz0, 7.78, 9.9, 0.7, 0.03, 6, [46, 50, 78], 0.08, false, false);
+      meshLathe(emitWorld, [[0, 0.70], [3.2, 0.63], [7.8, 0.78], [8.10, 0.70], [9.9, 0.03]], stone, {
+        cx: tx0, cz: tz0, segs: HQ === 2 ? 7 : 5, fold: 0.03, folds: 4, em: 0.08, mt: MAT.stone,
+        aoFn: (y) => 0.74 + 0.26 * Math.min(1, y / 4.5)
+      });
     }
-    // banners
+    // draped house banners
     addBanner(pilX[0], 7.1, ZF + 0.66, 1.28, 3.5, HOUSE_COLS[0].f, HOUSE_COLS[0].t, 0.3);
     addBanner(pilX[1], 7.1, ZF + 0.66, 1.28, 3.5, HOUSE_COLS[2].f, HOUSE_COLS[2].t, 1.7);
     addBanner(pilX[2], 7.1, ZF + 0.66, 1.28, 3.5, HOUSE_COLS[3].f, HOUSE_COLS[3].t, 3.1);
     addBanner(pilX[3], 7.1, ZF + 0.66, 1.28, 3.5, HOUSE_COLS[1].f, HOUSE_COLS[1].t, 4.6);
-    // braziers
-    for (let i = 0; i < BRAZIERS.length; i++) {
-      const b = BRAZIERS[i];
-      addPrismG(b.x, b.z, 0, 1.02, 0.28, 0.13, 5, [146, 116, 58], 0.14, false, false);
-      addPrismG(b.x, b.z, 1.02, 1.32, 0.14, 0.46, 5, [172, 138, 66], 0.2, false, false);
-    }
+    // rounded iron braziers with glowing bowls
+    for (let i = 0; i < BRAZIERS.length; i++) bowlBrazier(BRAZIERS[i], HQ === 2 ? 6 : HQ === 1 ? 5 : 4);
     // ceilingless starry vault ribs (subtle dark arch frames across the hall)
     for (let zr = -8.2; zr <= 1.0; zr += 8.8) {
       let prev = null;
@@ -1559,26 +1761,26 @@
   }
   // ---------- character looks & wands ----------
   const LOOKS = {
-    harry:      { hair: 'messy',      glasses: 'round',     scar: true },
-    hermione:   { hair: 'bushy' },
-    draco:      { hair: 'slick' },
-    dumbledore: { hair: 'longSilver', hat: true, hatCol: [66, 46, 110], glasses: 'halfmoon', beard: 'long' },
-    snape:      { hair: 'curtain',    collar: true },
-    voldemort:  { hair: 'bald',       eyes: 'redSlit' },
-    ron:        { hair: 'tousled' },
-    bellatrix:  { hair: 'wild' },
-    mcgonagall: { hair: 'bun',        hat: true, hatCol: [22, 54, 40], glasses: 'square', plaid: true },
-    luna:       { hair: 'waves',      earrings: true, spectrespecs: true },
-    sirius:     { hair: 'longWavy',   beard: 'short' },
-    grindelwald:{ hair: 'sweptWhite', hetero: true, collar: true },
-    neville:    { hair: 'short' },
-    lupin:      { hair: 'short',      beard: 'short' },
-    cedric:     { hair: 'short' },
-    twins:      { hair: 'tousled' },
-    lucius:     { hair: 'longPlatinum', collar: true },
-    tonks:      { hair: 'spikyPink' },
-    moody:      { hair: 'grizzled',   beard: 'short', magicEye: true },
-    newt:       { hair: 'short',      bowtie: true }
+    harry:      { hair: 'messy',      glasses: 'round',     scar: true,  eye: [62, 140, 82],  brow: 'firm' },
+    hermione:   { hair: 'bushy',      eye: [98, 64, 38],    brow: 'calm' },
+    draco:      { hair: 'slick',      eye: [126, 146, 166], brow: 'proud' },
+    dumbledore: { hair: 'longSilver', hat: true, hatCol: [72, 50, 124], glasses: 'halfmoon', beard: 'long', eye: [110, 172, 222], brow: 'wise', trim: [236, 198, 92], cape: 1.15 },
+    snape:      { hair: 'curtain',    collar: true, eye: [26, 24, 30], brow: 'stern', buttons: 5, cape: 1.12 },
+    voldemort:  { hair: 'bald',       eyes: 'redSlit', eye: [236, 52, 52], brow: 'none', gaunt: true, pale: true, collar: true, cape: 1.42, trim: [120, 196, 132] },
+    ron:        { hair: 'tousled',    eye: [84, 108, 152], brow: 'firm', boots: [42, 32, 24] },
+    bellatrix:  { hair: 'wild',       eye: [44, 34, 40],   brow: 'wild', cape: 1.18, trim: [186, 60, 120], boots: [24, 20, 26] },
+    mcgonagall: { hair: 'bun',        hat: true, hatStyle: 'mini', hatCol: [24, 56, 42], glasses: 'square', plaid: true, eye: [76, 96, 104], brow: 'stern', collar: true, trim: [218, 178, 70] },
+    luna:       { hair: 'waves',      earrings: true, spectrespecs: true, eye: [150, 196, 216], brow: 'calm', trim: [228, 208, 150] },
+    sirius:     { hair: 'longWavy',   beard: 'short', eye: [64, 66, 74], brow: 'firm', collar: true, trim: [140, 70, 60] },
+    grindelwald:{ hair: 'sweptWhite', hetero: true, collar: true, eye: [112, 122, 132], brow: 'sharp', cape: 1.12, trim: [212, 178, 84] },
+    neville:    { hair: 'short',      eye: [92, 106, 82],  brow: 'worried', trim: [196, 86, 70] },
+    lupin:      { hair: 'short',      beard: 'short', eye: [112, 98, 76], brow: 'calm', scarFace: true, trim: [164, 108, 62] },
+    cedric:     { hair: 'short',      eye: [88, 100, 76],  brow: 'firm', trim: [226, 188, 60] },
+    twins:      { hair: 'tousled',    eye: [112, 122, 152], brow: 'firm' },
+    lucius:     { hair: 'longPlatinum', collar: true, eye: [130, 142, 152], brow: 'proud', trim: [200, 208, 216], cape: 1.12 },
+    tonks:      { hair: 'spikyPink',  eye: [124, 72, 132], brow: 'wild', trim: [236, 96, 172] },
+    moody:      { hair: 'grizzled',   beard: 'short', magicEye: true, eye: [92, 90, 86], brow: 'stern', collar: true, scarFace: true, trim: [150, 116, 70] },
+    newt:       { hair: 'short',      bowtie: true, eye: [104, 122, 102], brow: 'calm', collar: true, trim: [226, 186, 60] }
   };
   const WANDS = {
     harry:      { len: 0.84, curve: 0.02, style: 'twist',   core: '#ffd76a' },
@@ -1618,13 +1820,13 @@
     const bowA = bowP * 0.92; // dueling-club bow: upper body pitches forward around the waist
     const hitP = f.hitFlash > 0 ? Math.min(1, f.hitFlash / 0.26) : 0;
     const shP = f.shield > 0 ? 1 : 0;
-    flashK = hitP * 0.66; ambBoost = 0.13;
+    flashK = hitP * 0.66; ambBoost = 0.20;
     const wx = f.x + wob + stunW, wz = f.z, yaw = f.yaw;
     const cyr = Math.cos(yaw), syr = Math.sin(yaw);
     const fallA = fp * 1.45, fc = Math.cos(fallA), fs = Math.sin(fallA);
-    const loc = (lx, ly, lz) => {
-      if (bowA > 0.0001 && ly > 0.7) {
-        const w = Math.max(0, Math.min(1, (ly - 0.72) / 0.34));
+    const loc = (lx, ly, lz, bw) => {
+      if (bowA > 0.0001 && (bw !== undefined || ly > 0.7)) {
+        let w = bw === undefined ? Math.max(0, Math.min(1, (ly - 0.72) / 0.34)) : bw;
         const ps = w * w * (3 - 2 * w);
         if (ps > 0.0001) {
           const ang = bowA * ps, ca = Math.cos(ang), sa = Math.sin(ang);
@@ -1639,253 +1841,483 @@
       const yy = Math.max(0.03, rly + bob * (1 - fp));
       return [wx + lx * cyr + rlz * syr, yy, wz - lx * syr + rlz * cyr];
     };
-    const quad = (a, b, c2, d, rgb, em, al) => addQuad(loc(a[0], a[1], a[2]), loc(b[0], b[1], b[2]), loc(c2[0], c2[1], c2[2]), loc(d[0], d[1], d[2]), rgb, em || 0, al === undefined ? 1 : al);
-    const prism = (cx, cz, yB, yT, rB, rT, sides, rgb, em, rzs, yawOff, capT, capB, al) => {
-      rzs = rzs || 1; yawOff = yawOff || 0; em = em || 0;
-      const A = [], B = [];
-      for (let i = 0; i < sides; i++) {
-        const a = yawOff + i / sides * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-        A.push(loc(cx + ca * rB, yB, cz + sa * rB * rzs));
-        B.push(loc(cx + ca * rT, yT, cz + sa * rT * rzs));
-      }
-      for (let i = 0; i < sides; i++) { const j = (i + 1) % sides; addQuad(A[i], A[j], B[j], B[i], rgb, em, al === undefined ? 1 : al); }
-      if (capT) addPoly(B, rgb, em + 0.04, al === undefined ? 1 : al);
-      if (capB) addPoly(A, rgb, em, al === undefined ? 1 : al);
+    // adaptive level-of-detail: full sculpted smoothness up close, graceful budget when far/slow
+    const distCam = Math.hypot(wx - cam.x, wz - cam.z);
+    let Q = fxQ > 0.82 ? 2 : fxQ > 0.66 ? 1 : 0;
+    if (gamePhase === 'vs' || gamePhase === 'result' || gamePhase === 'mode' || gamePhase === 'lobby') Q = Q > 1 ? 1 : Q;
+    if (distCam > 8.8) Q -= 1;
+    if (distCam > 12.6) Q -= 1;
+    if (Q < 0) Q = 0;
+    const S = (lo, mid, hi) => (Q === 2 ? hi : Q === 1 ? mid : lo);
+    const emit = (pts, rgb, em, al, mt, ao) => {
+      const n = pts.length, w = new Array(n);
+      for (let i = 0; i < n; i++) { const p = pts[i]; w[i] = loc(p[0], p[1], p[2], p[3]); }
+      addPoly(w, rgb, em, al === undefined ? 1 : al, null, mt, ao === undefined ? 1 : ao, true);
     };
-    const limb = (a, b, ra, rb, rgb, em, sides, al) => {
-      sides = sides || 4; em = em || 0;
-      const A = loc(a[0], a[1], a[2]), Bp = loc(b[0], b[1], b[2]);
-      addLimb(A[0], A[1], A[2], Bp[0], Bp[1], Bp[2], ra, rb, rgb, em, sides, al === undefined ? 1 : al);
+    const emitW = (wpts, rgb, em, al, mt, ao) => addPoly(wpts, rgb, em, al === undefined ? 1 : al, null, mt, ao === undefined ? 1 : ao, true);
+    // cloth that hangs from an anchor (cape / scarf tails): during the bow it hangs straight down from the moved anchor
+    const locHang = (lx, ly, lz, attY) => {
+      if (bowA <= 0.0001) return loc(lx, ly, lz);
+      const top = loc(lx, attY, lz, 1), rot = loc(lx, ly, lz, 1);
+      return [top[0] + (rot[0] - top[0]) * 0.22, top[1] - (attY - ly), top[2] + (rot[2] - top[2]) * 0.22];
     };
-    const hbox = (lx, ly, lz, sx, sy, sz, rgb, em) => { const p = loc(lx, ly, lz); addBox(p[0], p[1], p[2], sx, sy, sz, rgb, yaw, em || 0); };
+    const emitHang = (pts, attY, rgb, em, al, mt, ao) => {
+      const n = pts.length, w = new Array(n);
+      for (let i = 0; i < n; i++) { const p = pts[i]; w[i] = locHang(p[0], p[1], p[2], attY); }
+      addPoly(w, rgb, em, al === undefined ? 1 : al, null, mt, ao === undefined ? 1 : ao, true);
+    };
+    const mixc = (a, b, k) => [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k)];
+    const mulc = (a, k) => [Math.round(a[0] * k), Math.round(a[1] * k), Math.round(a[2] * k)];
 
     // shadow
     addShadow(wx, wz, 0.46 + fp * 0.95, 0.52);
 
     const robe = c.robe, accent = c.accent, skin = c.skin, hairCol = c.hair, scarfCol = c.scarf;
-    const robeD = [Math.round(robe[0] * 0.7), Math.round(robe[1] * 0.7), Math.round(robe[2] * 0.78)];
-    const dark = [22, 20, 28];
+    const robeD = mulc(robe, 0.88); // skirt base tone
+    const robeDeep = mulc(robe, 0.58);
+    const dark = [28, 26, 34];
+    const trim = look.trim || [222, 184, 88];
+    const scarfB = look.scarfB || accent;
+    const pale = !!look.pale;
+    const skinTone = pale ? mixc(skin, [214, 224, 214], 0.5) : skin;
 
-    // shoes
-    limb([-0.14, 0.075, 0.04 + stride * 0.24], [-0.14, 0.075, -0.11 + stride * 0.24], 0.085, 0.07, dark, 0.04, 4);
-    limb([0.14, 0.075, 0.04 - stride * 0.24], [0.14, 0.075, -0.11 - stride * 0.24], 0.085, 0.07, dark, 0.04, 4);
+    // ===== boots (rounded, peek from under the robe) =====
+    const bootCol = look.boots || [32, 28, 32];
+    for (let s2 = -1; s2 <= 1; s2 += 2) {
+      const zs0 = 0.035 + (s2 < 0 ? stride : -stride) * 0.22;
+      meshEllipsoid(emit, s2 * 0.125, 0.086, zs0 + 0.045, 0.082, 0.084, 0.140, bootCol, { rings: 2, segs: S(6, 7, 8), em: 0.04, mt: MAT.leather, aoFn: () => 0.68 });
+    }
 
-    // robe skirt + hem trim
-    const flare = 0.40 + Math.abs(stride) * 0.05 + cp * 0.04;
-    prism(0, 0, 0.05, 0.95, flare, 0.27, 8, robeD, 0.03, 0.8, Math.PI / 8, false, false);
-    prism(0, 0, 0.055, 0.135, flare + 0.014, flare - 0.008, 8, accent, 0.16, 0.8, Math.PI / 8, false, false);
-
-    // torso
-    prism(0, 0, 0.90, 1.52, 0.27, 0.30, 8, robe, 0.03, 0.72, Math.PI / 8, false, false);
-    // house lapel V + chest stripe
-    quad([-0.25, 1.50, 0.185], [-0.03, 1.50, 0.222], [0, 1.26, 0.232], [-0.12, 1.30, 0.218], accent, 0.1);
-    quad([0.25, 1.50, 0.185], [0.03, 1.50, 0.222], [0, 1.26, 0.232], [0.12, 1.30, 0.218], accent, 0.1);
-    quad([-0.045, 1.25, 0.232], [0.045, 1.25, 0.232], [0.04, 1.02, 0.222], [-0.04, 1.02, 0.222], accent, 0.12);
+    // ===== flowing robe skirt (smooth lathe with drapery folds + wind ripple) =====
+    const sway = Math.sin(t * 2.0 + (f.side || 0) * 1.7 + wx * 0.4) * 0.055;
+    const foldPhase = (f.side || 0) * 0.7 + sway;
+    const hemWave = 0.022 + Math.abs(stride) * 0.02 + cp * 0.018;
+    const skirtProf = [[0.035, 0.478], [0.105, 0.455], [0.30, 0.395], [0.56, 0.332], [0.82, 0.284], [1.00, 0.268]];
+    meshLathe(emit, skirtProf, robeD, {
+      segs: S(9, 11, 13), rz: 0.84, fold: 0.050, folds: 6, phase: foldPhase,
+      foldK: [1.0, 0.92, 0.70, 0.44, 0.22, 0.06],
+      wave: hemWave, wavePhase: t * 1.7 + foldPhase, waveK: [1.0, 0.72, 0.36, 0.1, 0, 0],
+      em: 0.02, mt: MAT.robe,
+      aoFn: (y) => 0.60 + 0.40 * Math.min(1, y / 0.82),
+      tint: (i, j, y, a) => {
+        // subtle vertical drapery shading: fold troughs slightly deeper, crests catch light
+        const fd = Math.sin(a * 6 + foldPhase + i * 0.22);
+        if (fd > 0.35) return mulc(robeD, 1.07);
+        if (fd < -0.35) return mulc(robeD, 0.90);
+        return null;
+      }
+    });
+    // hem trim band (shares the fold/wave function so it hugs the skirt)
+    meshLathe(emit, [[0.034, 0.494], [0.068, 0.488], [0.104, 0.476]], accent, {
+      segs: S(9, 11, 13), rz: 0.84, fold: 0.050, folds: 6, phase: foldPhase, foldK: [1.0, 0.97, 0.9],
+      wave: hemWave, wavePhase: t * 1.7 + foldPhase, waveK: [1.0, 0.85, 0.6],
+      em: 0.13, mt: MAT.cloth, aoFn: (y) => 0.60 + 0.40 * Math.min(1, y / 0.82)
+    });
     if (look.plaid) {
-      quad([-0.26, 0.72, 0.28], [0.26, 0.72, 0.28], [0.27, 0.76, 0.285], [-0.27, 0.76, 0.285], accent, 0.14);
-      quad([-0.24, 0.42, 0.33], [0.24, 0.42, 0.33], [0.245, 0.46, 0.335], [-0.245, 0.46, 0.335], accent, 0.14);
+      // McGonagall tartan bands wrapped around the skirt
+      meshLathe(emit, [[0.30, 0.392], [0.345, 0.384]], accent, {
+        segs: S(7, 9, 11), rz: 0.84, fold: 0.050, folds: 6, phase: foldPhase, foldK: [0.8, 0.8], em: 0.10, mt: MAT.cloth, aoFn: (y) => 0.60 + 0.40 * Math.min(1, y / 0.82)
+      });
+      meshLathe(emit, [[0.60, 0.322], [0.645, 0.314]], accent, {
+        segs: S(7, 9, 11), rz: 0.84, fold: 0.050, folds: 6, phase: foldPhase, foldK: [0.5, 0.5], em: 0.10, mt: MAT.cloth, aoFn: (y) => 0.60 + 0.40 * Math.min(1, y / 0.82)
+      });
     }
-    if (look.collar) {
-      // high collar behind neck
-      quad([-0.22, 1.56, -0.14], [0.22, 1.56, -0.14], [0.26, 1.82, -0.2], [-0.26, 1.82, -0.2], robeD, 0.08);
-      quad([-0.26, 1.82, -0.2], [0.26, 1.82, -0.2], [0.3, 1.86, -0.16], [-0.3, 1.86, -0.16], accent, 0.16);
-    }
-    if (look.bowtie) {
-      quad([-0.11, 1.46, 0.2], [0, 1.42, 0.215], [0, 1.34, 0.215], [-0.11, 1.38, 0.2], accent, 0.14);
-      quad([0.11, 1.46, 0.2], [0, 1.42, 0.215], [0, 1.34, 0.215], [0.11, 1.38, 0.2], accent, 0.14);
-    }
-    // belt
-    { const p = loc(0, 1.0, 0); addBox(p[0], p[1], p[2], 0.6, 0.1, 0.45, [48, 38, 28], yaw, 0.2); }
-    // scarf wrap
-    { const p = loc(0, 1.45, 0); addBox(p[0], p[1], p[2], 0.42, 0.1, 0.36, scarfCol, yaw, 0.1); }
 
-    // scarf tails (narrow, wind-blown, trailing off one shoulder)
+    // ===== torso (tapered smooth lathe: hips -> waist -> chest -> sloped shoulders -> collar) =====
+    const narrow = look.gaunt ? 0.93 : 1;
+    const torsoProf = [
+      [0.97, 0.270 * narrow], [1.08, 0.252 * narrow], [1.24, 0.264 * narrow],
+      [1.40, 0.302 * narrow], [1.470, 0.308 * narrow], [1.520, 0.276 * narrow], [1.560, 0.196 * narrow], [1.605, 0.122 * narrow]
+    ];
+    meshLathe(emit, torsoProf, robe, {
+      segs: S(8, 10, 12), rz: 0.77, zFlat: 0.05, em: 0.03, mt: MAT.robe,
+      aoFn: (y) => 0.84 + 0.16 * Math.min(1, Math.max(0, (y - 0.95) / 0.3))
+    });
+    const torsoR = (y) => {
+      for (let i = 0; i < torsoProf.length - 1; i++) {
+        if (y >= torsoProf[i][0] && y <= torsoProf[i + 1][0]) {
+          const u = (y - torsoProf[i][0]) / (torsoProf[i + 1][0] - torsoProf[i][0]);
+          return torsoProf[i][1] + (torsoProf[i + 1][1] - torsoProf[i][1]) * u;
+        }
+      }
+      return y < torsoProf[0][0] ? torsoProf[0][1] : torsoProf[torsoProf.length - 1][1];
+    };
+    const torsoZ = (x, y) => { const r = torsoR(y); return 0.77 * Math.sqrt(Math.max(0.0004, r * r - x * x)); };
+
+    // house lapel trim (two smooth strips sweeping from the shoulders to the waist)
+    for (let s2 = -1; s2 <= 1; s2 += 2) {
+      const Lp = [], Rp = [];
+      const N = S(2, 3, 4);
+      for (let k = 0; k <= N; k++) {
+        const u = k / N, y = 1.545 - u * 0.40;
+        const xo = (0.215 - u * 0.20) * (s2 > 0 ? 1 : 1);
+        const xi = xo - (0.085 - u * 0.085);
+        Lp.push([s2 * xi, y, torsoZ(xi, y) + 0.012]);
+        Rp.push([s2 * xo, y, torsoZ(xo, y) + 0.012]);
+      }
+      meshStrip(emit, s2 > 0 ? Lp : Rp, s2 > 0 ? Rp : Lp, accent, { em: 0.09, mt: MAT.cloth });
+    }
+    // gold buttons down the front
+    const nb = look.buttons || 3;
+    for (let k = 0; k < nb; k++) {
+      const by = 1.42 - k * 0.085;
+      meshDisc(emit, 0, by, torsoZ(0, by) + 0.014, 0.022, 0.022, trim, { segs: 6, em: 0.42, mt: MAT.metal });
+    }
+    // high standing collar (Snape / Lucius / Grindelwald / McGonagall / Moody / Newt / Sirius)
+    if (look.collar) {
+      const cN = S(4, 5, 6), cB = [], cT = [];
+      for (let k = 0; k <= cN; k++) {
+        const a = Math.PI * (0.98 + 1.04 * k / cN), ca = Math.cos(a), sa = Math.sin(a);
+        cB.push([ca * 0.190, 1.545, sa * 0.190 * 0.92]);
+        cT.push([ca * 0.268, 1.855, sa * 0.268 * 0.92 - 0.012]);
+      }
+      meshStrip(emit, cB, cT, robeD, { em: 0.05, mt: MAT.robe });
+      const cT2 = [];
+      for (let k = 0; k <= cN; k++) { const p = cT[k]; cT2.push([p[0] * 1.06, p[1] + 0.030, p[2] * 1.06 - 0.004]); }
+      meshStrip(emit, cT, cT2, accent, { em: 0.14, mt: MAT.cloth });
+    }
+    // bow tie (Newt)
+    if (look.bowtie) {
+      const bz0 = torsoZ(0, 1.50) + 0.024;
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        meshDisc(emit, s2 * 0.060, 1.498, bz0, 0.055, 0.036, accent, { segs: 6, rot: s2 * 0.22, em: 0.12, mt: MAT.cloth });
+        meshDisc(emit, s2 * 0.052, 1.498, bz0 + 0.004, 0.030, 0.018, mulc(accent, 0.78), { segs: 5, rot: s2 * 0.22, em: 0.08, mt: MAT.cloth });
+      }
+      meshDisc(emit, 0, 1.498, bz0 + 0.008, 0.022, 0.026, mulc(accent, 0.66), { segs: 6, em: 0.14, mt: MAT.cloth });
+    }
+    // belt + buckle
+    meshLathe(emit, [[1.034, torsoR(1.034) + 0.018], [1.104, torsoR(1.104) + 0.018]], [48, 36, 26], {
+      segs: S(8, 10, 12), rz: 0.78, em: 0.15, mt: MAT.leather
+    });
+    meshDisc(emit, 0, 1.070, torsoZ(0, 1.07) + 0.032, 0.044, 0.046, trim, { segs: 8, em: 0.45, mt: MAT.metal });
+    meshDisc(emit, 0, 1.070, torsoZ(0, 1.07) + 0.037, 0.020, 0.022, mulc(trim, 0.55), { segs: 6, em: 0.2, mt: MAT.flat });
+
+    // ===== knitted house scarf wrapped around the neck =====
+    meshLathe(emit, [[1.498, 0.196], [1.535, 0.220], [1.575, 0.214], [1.618, 0.186], [1.665, 0.140]], scarfCol, {
+      segs: S(8, 10, 12), rz: 0.86, em: 0.05, mt: MAT.cloth,
+      tint: (i, j) => (i % 2 === 0 ? scarfB : null)
+    });
+    // scarf tails trailing off one shoulder (wind-blown ribbons with stripe pattern)
     for (let s = 0; s < 2; s++) {
-      const seg = 3; let prevL = null, prevR = null;
+      const seg = S(3, 4, 4); let prevL = null, prevR = null;
       const sd = s === 0 ? -1 : 0.65, ph = s * 1.9;
       for (let k = 0; k <= seg; k++) {
         const u = k / seg;
         const wave = Math.sin(t * 5.2 - u * 3.4 + ph + (f.side || 0)) * (0.025 + u * 0.1);
         const back = 0.2 + u * (0.22 + (moving ? 0.3 : 0.05));
-        const y = 1.45 - u * (0.7 - (moving ? 0.26 : 0)) + Math.cos(t * 5.2 - u * 3.4 + ph) * 0.03 * u;
+        const y = 1.46 - u * (0.7 - (moving ? 0.26 : 0)) + Math.cos(t * 5.2 - u * 3.4 + ph) * 0.03 * u;
         const cx = sd * (0.12 + u * 0.1) + wave;
-        const w = 0.03 + u * 0.012;
-        const L = loc(cx - w, y + wave * 0.3, -back), R = loc(cx + w, y - wave * 0.2, -back);
-        if (prevL) addQuad(prevL, prevR, R, L, scarfCol, 0.12, 1);
+        const w = 0.036 + u * 0.014;
+        const L = [cx - w, y + wave * 0.3, -back], R = [cx + w, y - wave * 0.2, -back];
+        if (prevL) emitHang([prevL, prevR, R, L], 1.46, (k % 2) ? scarfB : scarfCol, 0.11, 1, MAT.cloth, 1);
         prevL = L; prevR = R;
       }
     }
 
-    // flowing cape (3 x 5 animated mesh)
-    if (look.cape !== 0) {
-      const rows = 5, cols = 3, grid = [];
+    // ===== flowing cape (smooth cloth mesh with drapery shading) =====
+    {
+      const capeK = look.cape || 1;
+      const rows = S(3, 4, 4), cols = S(3, 3, 3);
+      const grid = [];
       const speedK = Math.min(1, spd2 / 4.5);
       for (let r = 0; r <= rows; r++) {
         const u = r / rows, row = [];
         for (let ci = 0; ci < cols; ci++) {
           const v = ci / (cols - 1) - 0.5;
           const wv = Math.sin(t * 4.2 - u * 4.4 + v * 2.2 + (f.side || 0) * 1.3) * (0.03 + u * 0.14) + Math.sin(t * 6.4 - u * 7 + v) * 0.03 * u;
-          const back = 0.19 + u * (0.24 + speedK * 0.62) + wv * 0.5;
-          const y = 1.5 - u * (1.3 - speedK * 0.42) + bob * (1 - u) * 0.3;
-          const x = v * (0.62 + u * 0.52) + wv * 0.4;
+          const back = 0.15 + u * (0.24 * capeK + speedK * 0.62) + wv * 0.5;
+          const y = 1.52 - u * (1.32 - speedK * 0.42) + bob * (1 - u) * 0.3;
+          const x = v * (0.64 + u * 0.56 * capeK) + wv * 0.4;
           row.push([x, y, -back]);
         }
         grid.push(row);
       }
-      const capeCol = [Math.round(robe[0] * 0.62), Math.round(robe[1] * 0.62), Math.round(robe[2] * 0.72)];
-      const lining = [Math.round(accent[0] * 0.58), Math.round(accent[1] * 0.58), Math.round(accent[2] * 0.64)];
+      const capeCol = mulc(robe, 0.66), lining = mulc(accent, 0.62);
       for (let r = 0; r < rows; r++) for (let ci = 0; ci < cols - 1; ci++) {
-        quad(grid[r][ci], grid[r][ci + 1], grid[r + 1][ci + 1], grid[r + 1][ci], r === rows - 1 ? lining : capeCol, r === rows - 1 ? 0.09 : 0.03);
+        const fold = (ci % 2) ? 0.9 : 1.06;
+        const col = r === rows - 1 ? lining : mulc(capeCol, fold);
+        emitHang([grid[r][ci], grid[r][ci + 1], grid[r + 1][ci + 1], grid[r + 1][ci]], 1.52, col, r === rows - 1 ? 0.10 : 0.03, 1, MAT.robe, 1 - r * 0.03);
       }
     }
 
-    // neck + head
-    prism(0, 0, 1.50, 1.63, 0.115, 0.105, 6, skin, 0.06, 0.92, 0, false, false);
-    prism(0, 0, 1.63, 2.10, 0.222, 0.238, 8, skin, 0.07, 0.93, Math.PI / 8, true, false);
+    // ===== neck =====
+    meshLathe(emit, [[1.55, 0.094], [1.63, 0.083], [1.71, 0.090]], skinTone, {
+      segs: S(7, 8, 9), rz: 0.96, em: 0.05, mt: MAT.skin,
+      aoFn: (y) => 0.68 + 0.32 * Math.min(1, Math.max(0, (y - 1.55) / 0.2))
+    });
 
-    // eyes
-    const eyeCol = look.eyes === 'redSlit' ? [255, 70, 70] : [22, 22, 32];
-    const eyeEm = look.eyes === 'redSlit' ? 0.9 : 0.02, eYL = 1.9, eZ = 0.204;
-    quad([-0.115, eYL + 0.028, eZ], [-0.055, eYL + 0.028, eZ], [-0.055, eYL - 0.028, eZ], [-0.115, eYL - 0.028, eZ], eyeCol, eyeEm);
-    quad([0.055, eYL + 0.028, eZ], [0.115, eYL + 0.028, eZ], [0.115, eYL - 0.028, eZ], [0.055, eYL - 0.028, eZ], eyeCol, eyeEm);
-    if (look.scar) quad([0.03, 2.02, 0.185], [0.075, 2.0, 0.185], [0.045, 1.955, 0.198], [0.005, 1.98, 0.195], [176, 42, 42], 0.22);
-    if (look.eyes === 'redSlit') quad([-0.03, 1.8, 0.203], [0.03, 1.8, 0.203], [0.022, 1.77, 0.2], [-0.022, 1.77, 0.2], [40, 32, 36], 0);
+    // ===== head: sculpted oval with chin, jaw, cheeks, forehead =====
+    const headProf = [
+      [1.670, 0.044, 0, 0.044], [1.700, 0.096, 0, 0.030], [1.750, 0.136, 0, 0.018],
+      [1.812, 0.164, 0, 0.008], [1.882, 0.186, 0, 0.002], [1.950, 0.189, 0, -0.002],
+      [2.020, 0.178, 0, -0.006], [2.082, 0.138, 0, -0.011], [2.138, 0.030, 0, -0.012]
+    ];
+    const skinWarm = mixc(skinTone, [236, 148, 134], 0.20);
+    const skinShade = mixc(skinTone, [120, 74, 70], 0.30);
+    meshLathe(emit, headProf, skinTone, {
+      segs: S(10, 11, 13), rz: 1.06, zFlat: 0.075, em: 0.10, mt: MAT.skin,
+      aoFn: (y) => 0.88 + 0.12 * Math.min(1, Math.max(0, (y - 1.67) / 0.22)),
+      tint: (i, j, y, a) => {
+        const sa = Math.sin(a), ca = Math.cos(a);
+        if (i === 3 && sa > 0.45 && Math.abs(ca) > 0.52) return mixc(skinTone, [236, 148, 134], 0.10); // soft cheek warmth
+        if (i === 1 && sa > 0.2) return mixc(skinTone, [124, 78, 72], 0.18);                            // under-jaw contour
+        if (i === 5 && sa > 0.35 && Math.abs(ca) > 0.62) return mulc(skinTone, 0.93);                   // temple shade
+        return null;
+      }
+    });
+    // ears
+    for (let s2 = -1; s2 <= 1; s2 += 2) {
+      meshEllipsoid(emit, s2 * 0.178, 1.912, -0.018, 0.017, 0.040, 0.026, mixc(skinTone, [120, 78, 72], 0.14), { rings: 1, segs: 5, em: 0.03, mt: MAT.skin });
+    }
 
-    // hair
+    // ===== face: eyes (sclera + iris + pupil + catchlight), brows, nose, mouth =====
+    const eyeY = 1.934, eyeX = 0.082, eyeZ = 0.185;
+    const eyeCol = look.eye || [78, 54, 38];
+    for (let s2 = -1; s2 <= 1; s2 += 2) {
+      const ex = s2 * eyeX;
+      // soft shadowed socket
+      meshDisc(emit, ex, eyeY + 0.001, eyeZ - 0.008, 0.050, 0.038, mixc(skinTone, [104, 70, 68], 0.28), { segs: 7, em: 0.03, mt: MAT.flat });
+      // sclera
+      meshDisc(emit, ex, eyeY, eyeZ, 0.042, 0.033, pale ? [232, 238, 232] : [250, 246, 240], { segs: 8, em: 0.17, mt: MAT.eye });
+      // iris
+      meshDisc(emit, ex - s2 * 0.003, eyeY - 0.001, eyeZ + 0.004, 0.025, 0.025, eyeCol, { segs: 7, em: 0.32, mt: MAT.eye });
+      // pupil
+      if (look.eyes === 'redSlit') meshDisc(emit, ex - s2 * 0.003, eyeY, eyeZ + 0.007, 0.006, 0.020, [18, 8, 12], { segs: 6, em: 0.02, mt: MAT.eye });
+      else meshDisc(emit, ex - s2 * 0.002, eyeY - 0.001, eyeZ + 0.007, 0.012, 0.013, [16, 12, 14], { segs: 5, em: 0.02, mt: MAT.eye });
+      // catchlight
+      meshDisc(emit, ex - s2 * 0.011, eyeY + 0.011, eyeZ + 0.010, 0.006, 0.006, [255, 255, 255], { segs: 4, em: 1.0, mt: MAT.flat });
+      // upper lash line
+      const lash = [];
+      for (let k = 0; k < 3; k++) { const u = k / 2, lx = ex + (u - 0.5) * 0.084 * s2; lash.push([lx, eyeY + 0.026 - Math.abs(u - 0.5) * 0.022, eyeZ + 0.006]); }
+      const lashL = [], lashR = [];
+      for (let k = 0; k < 3; k++) { const l = lash[k]; lashL.push([l[0], l[1] + 0.002, l[2]]); lashR.push([l[0], l[1] - 0.003, l[2]]); }
+      meshStrip(emit, lashL, lashR, mixc(hairCol, [30, 24, 26], 0.5), { em: 0.04, mt: MAT.flat });
+      // eyebrow (expression: stern / worried / proud / wild / calm)
+      if (look.brow !== 'none') {
+        const bi = look.brow === 'stern' ? -0.014 : look.brow === 'worried' ? 0.012 : look.brow === 'proud' ? 0.006 : look.brow === 'sharp' ? -0.010 : 0;
+        const bo = look.brow === 'stern' ? 0.008 : look.brow === 'worried' ? -0.006 : look.brow === 'proud' ? 0.015 : look.brow === 'sharp' ? 0.016 : 0.002;
+        const bX = [0.032, 0.088, 0.138], bY = [1.978 + bi, 1.988, 1.976 + bo];
+        const bz = (x) => 0.191 - x * x * 1.45;
+        const bu = [], bd = [];
+        for (let k = 0; k < 3; k++) {
+          const x = s2 * bX[k], y = bY[k], th = 0.0105 - k * 0.0018;
+          bu.push([x, y + th, bz(x)]); bd.push([x, y - th * 0.8, bz(x)]);
+        }
+        meshStrip(emit, s2 > 0 ? bu : bd, s2 > 0 ? bd : bu, mulc(hairCol, 0.88), { em: 0.05, mt: MAT.hair });
+      }
+    }
+    // nose
+    meshEllipsoid(emit, 0, 1.876, 0.179, 0.031, 0.048, 0.042, mixc(skinTone, [222, 152, 132], 0.12), { rings: 1, segs: 6, em: 0.07, mt: MAT.skin });
+    // mouth
+    {
+      const mouthCol = look.eyes === 'redSlit' ? [116, 66, 70] : mixc(skinTone, [148, 74, 70], 0.46);
+      const mX = [-0.035, -0.014, 0.014, 0.035], mY = [1.804, 1.797, 1.797, 1.804];
+      if (look.brow === 'stern') { mY[0] = 1.798; mY[3] = 1.798; }
+      const mu = [], md = [];
+      for (let k = 0; k < 4; k++) {
+        const x = mX[k], y = mY[k], z = 0.190 - x * x * 1.45 - 0.010;
+        mu.push([x, y + 0.0045, z]); md.push([x, y - 0.004, z]);
+      }
+      meshStrip(emit, mu, md, mouthCol, { em: 0.05, mt: MAT.flat });
+    }
+    if (look.scar) {
+      // Harry's lightning-bolt scar on the right forehead
+      const sc = [];
+      const zs = (x, y) => 0.192 - x * x * 1.45;
+      const bolt = [[0.044, 1.996], [0.064, 2.008], [0.055, 2.020], [0.081, 2.032], [0.070, 2.044], [0.093, 2.052]];
+      const sL = [], sR = [];
+      for (let k = 0; k < bolt.length; k++) {
+        const bx0 = bolt[k][0], by0 = bolt[k][1];
+        sL.push([bx0 - 0.007, by0, zs(bx0 - 0.007, by0) + 0.004]);
+        sR.push([bx0 + 0.007, by0, zs(bx0 + 0.007, by0) + 0.004]);
+      }
+      meshStrip(emit, sL, sR, [182, 62, 56], { em: 0.16, mt: MAT.flat });
+    }
+    if (look.scarFace) {
+      // Remus / Moody facial scar
+      const sL = [], sR = [];
+      for (let k = 0; k < 3; k++) {
+        const x = -0.118 + k * 0.01, y = 1.965 - k * 0.055;
+        sL.push([x - 0.006, y, 0.176] ); sR.push([x + 0.006, y, 0.176]);
+      }
+      meshStrip(emit, sL, sR, [186, 96, 86], { em: 0.10, mt: MAT.flat });
+    }
+
+    // ===== hair (smooth sculpted volumes + layered locks per character) =====
+    const H = hairCol, hM = MAT.hair;
+    const hairEl = (x, y, z, rx, ry, rz, em) => meshEllipsoid(emit, x, y + 0.010, z, rx, ry * 0.92, rz, H, { rings: S(2, 3, 3), segs: S(7, 8, 9), em: em === undefined ? 0.07 : em, mt: hM });
+    const lock = (pts, radii, em) => meshTube(emit, pts, radii, H, { segs: S(4, 5, 5), em: em === undefined ? 0.07 : em, mt: hM, cap1: true });
     const hs = look.hair;
     if (hs === 'messy') {
-      hbox(0, 2.14, -0.01, 0.52, 0.15, 0.52, hairCol, 0.05);
-      hbox(0, 1.92, -0.2, 0.5, 0.42, 0.14, hairCol, 0.04);
-      limb([-0.18, 2.16, 0.05], [-0.14, 1.97, 0.26], 0.115, 0.05, hairCol, 0.05, 3);
-      limb([0.02, 2.18, 0.08], [0.0, 1.96, 0.27], 0.13, 0.05, hairCol, 0.05, 3);
-      limb([0.2, 2.14, 0.02], [0.24, 1.96, 0.2], 0.1, 0.045, hairCol, 0.05, 3);
-      limb([-0.26, 2.02, -0.02], [-0.29, 1.82, 0.06], 0.075, 0.05, hairCol, 0.04, 3);
-      limb([0.26, 2.02, -0.02], [0.29, 1.82, 0.06], 0.075, 0.05, hairCol, 0.04, 3);
+      hairEl(0, 2.056, -0.026, 0.202, 0.126, 0.200);
+      hairEl(0, 1.950, -0.115, 0.186, 0.150, 0.120);
+      lock([[-0.040, 2.094, 0.094], [-0.040, 2.060, 0.166], [-0.062, 2.028, 0.178]], [0.052, 0.042, 0.014]);
+      lock([[0.055, 2.094, 0.092], [0.076, 2.060, 0.160], [0.066, 2.030, 0.176]], [0.052, 0.040, 0.014]);
+      lock([[-0.172, 2.022, 0.010], [-0.186, 1.930, 0.018], [-0.176, 1.866, 0.024]], [0.048, 0.038, 0.020]);
+      lock([[0.172, 2.022, 0.010], [0.186, 1.930, 0.018], [0.176, 1.866, 0.024]], [0.048, 0.038, 0.020]);
     } else if (hs === 'bushy') {
-      hbox(0, 2.15, -0.02, 0.6, 0.2, 0.58, hairCol, 0.06);
-      hbox(0, 1.86, -0.27, 0.56, 0.56, 0.2, hairCol, 0.04);
-      limb([-0.27, 2.06, -0.04], [-0.32, 1.64, -0.02], 0.16, 0.1, hairCol, 0.05, 4);
-      limb([0.27, 2.06, -0.04], [0.32, 1.64, -0.02], 0.16, 0.1, hairCol, 0.05, 4);
-      limb([-0.16, 2.18, 0.12], [-0.2, 1.98, 0.24], 0.12, 0.08, hairCol, 0.06, 3);
-      limb([0.1, 2.19, 0.14], [0.14, 1.99, 0.24], 0.12, 0.08, hairCol, 0.06, 3);
+      hairEl(0, 2.062, -0.026, 0.226, 0.142, 0.216);
+      hairEl(0, 1.860, -0.100, 0.226, 0.240, 0.160);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.190, 2.020, 0.000], [s2 * 0.238, 1.860, 0.010], [s2 * 0.232, 1.720, -0.020], [s2 * 0.208, 1.600, -0.030]], [0.076, 0.070, 0.062, 0.030]);
+        lock([[s2 * 0.140, 2.076, 0.090], [s2 * 0.160, 2.032, 0.160], [s2 * 0.156, 1.998, 0.172]], [0.050, 0.040, 0.016]);
+      }
     } else if (hs === 'slick') {
-      hbox(0, 2.14, -0.02, 0.52, 0.14, 0.56, hairCol, 0.08);
-      hbox(0, 2.04, -0.2, 0.46, 0.3, 0.16, hairCol, 0.06);
-      limb([-0.25, 2.08, 0.04], [-0.2, 2.14, 0.2], 0.07, 0.06, hairCol, 0.08, 3);
-      limb([0.25, 2.08, 0.04], [0.2, 2.14, 0.2], 0.07, 0.06, hairCol, 0.08, 3);
+      hairEl(0, 2.070, -0.034, 0.204, 0.106, 0.208);
+      hairEl(0, 1.960, -0.115, 0.186, 0.140, 0.112);
+      lock([[-0.140, 2.090, 0.070], [-0.020, 2.132, 0.108], [0.110, 2.100, 0.070]], [0.042, 0.050, 0.034], 0.12);
+      lock([[-0.170, 2.020, -0.030], [-0.184, 1.900, -0.040], [-0.168, 1.830, -0.030]], [0.040, 0.032, 0.018], 0.10);
+      lock([[0.170, 2.020, -0.030], [0.184, 1.900, -0.040], [0.168, 1.830, -0.030]], [0.040, 0.032, 0.018], 0.10);
     } else if (hs === 'longSilver') {
-      hbox(0, 2.14, -0.03, 0.54, 0.16, 0.54, hairCol, 0.09);
-      limb([-0.24, 2.06, -0.1], [-0.28, 1.42, -0.14], 0.13, 0.09, hairCol, 0.09, 4);
-      limb([0.24, 2.06, -0.1], [0.28, 1.42, -0.14], 0.13, 0.09, hairCol, 0.09, 4);
-      hbox(0, 1.72, -0.24, 0.5, 0.76, 0.18, hairCol, 0.07);
+      hairEl(0, 2.058, -0.034, 0.208, 0.126, 0.208);
+      lock([[0, 2.010, -0.115], [0, 1.860, -0.168], [0, 1.660, -0.190], [0, 1.460, -0.190]], [0.145, 0.135, 0.115, 0.055]);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.172, 2.010, -0.020], [s2 * 0.205, 1.860, -0.050], [s2 * 0.200, 1.680, -0.075], [s2 * 0.180, 1.520, -0.085]], [0.070, 0.072, 0.062, 0.028]);
+      }
     } else if (hs === 'curtain') {
-      hbox(0, 2.14, -0.02, 0.54, 0.15, 0.54, hairCol, 0.06);
-      hbox(-0.25, 1.86, 0.02, 0.11, 0.56, 0.34, hairCol, 0.05);
-      hbox(0.25, 1.86, 0.02, 0.11, 0.56, 0.34, hairCol, 0.05);
-      hbox(0, 1.84, -0.22, 0.52, 0.6, 0.14, hairCol, 0.04);
+      hairEl(0, 2.060, -0.026, 0.204, 0.116, 0.204);
+      hairEl(0, 1.860, -0.118, 0.190, 0.200, 0.102);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.178, 2.030, 0.010], [s2 * 0.198, 1.880, 0.042], [s2 * 0.190, 1.760, 0.036], [s2 * 0.172, 1.650, 0.024]], [0.062, 0.064, 0.052, 0.024]);
+      }
     } else if (hs === 'tousled') {
-      hbox(0, 2.14, -0.01, 0.52, 0.17, 0.52, hairCol, 0.06);
-      hbox(0, 1.94, -0.2, 0.48, 0.4, 0.14, hairCol, 0.04);
-      limb([-0.14, 2.2, 0.06], [-0.1, 2.0, 0.25], 0.11, 0.05, hairCol, 0.06, 3);
-      limb([0.1, 2.21, 0.06], [0.14, 2.0, 0.25], 0.11, 0.05, hairCol, 0.06, 3);
+      hairEl(0, 2.058, -0.024, 0.203, 0.130, 0.200);
+      hairEl(0, 1.950, -0.115, 0.186, 0.148, 0.120);
+      lock([[-0.110, 2.080, 0.060], [-0.146, 2.136, 0.086], [-0.160, 2.168, 0.062]], [0.046, 0.040, 0.014]);
+      lock([[-0.015, 2.086, 0.082], [-0.012, 2.150, 0.110], [-0.036, 2.180, 0.080]], [0.050, 0.042, 0.014]);
+      lock([[0.090, 2.080, 0.066], [0.130, 2.136, 0.084], [0.150, 2.170, 0.058]], [0.046, 0.040, 0.014]);
+      lock([[-0.070, 2.072, 0.096], [-0.086, 2.036, 0.158], [-0.088, 2.000, 0.170]], [0.048, 0.036, 0.015]);
+      lock([[0.066, 2.074, 0.094], [0.086, 2.038, 0.156], [0.088, 2.002, 0.168]], [0.048, 0.036, 0.015]);
     } else if (hs === 'wild') {
-      hbox(0, 2.16, -0.04, 0.62, 0.22, 0.6, hairCol, 0.06);
-      hbox(0, 1.84, -0.26, 0.66, 0.66, 0.22, hairCol, 0.04);
-      limb([-0.3, 2.12, 0], [-0.36, 1.62, -0.06], 0.16, 0.1, hairCol, 0.05, 4);
-      limb([0.3, 2.12, 0], [0.36, 1.62, -0.06], 0.16, 0.1, hairCol, 0.05, 4);
-      limb([-0.15, 2.22, 0.1], [-0.2, 1.96, 0.24], 0.12, 0.06, hairCol, 0.06, 3);
+      hairEl(0, 2.068, -0.044, 0.230, 0.150, 0.226);
+      hairEl(0, 1.880, -0.112, 0.242, 0.285, 0.172);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.200, 2.040, 0.000], [s2 * 0.268, 1.880, -0.040], [s2 * 0.262, 1.700, -0.070], [s2 * 0.222, 1.560, -0.060]], [0.085, 0.082, 0.066, 0.028]);
+        lock([[s2 * 0.130, 2.100, 0.070], [s2 * 0.178, 2.170, 0.040], [s2 * 0.220, 2.190, -0.020]], [0.050, 0.046, 0.018]);
+      }
+      lock([[-0.050, 2.110, 0.060], [-0.020, 2.190, 0.070], [0.020, 2.230, 0.030]], [0.056, 0.050, 0.020]);
     } else if (hs === 'bun') {
-      hbox(0, 2.14, -0.02, 0.52, 0.14, 0.52, hairCol, 0.05);
-      { const p = loc(0, 2.2, -0.3); addBox(p[0], p[1], p[2], 0.26, 0.26, 0.24, hairCol, yaw, 0.06); }
-      hbox(-0.25, 1.94, -0.02, 0.09, 0.4, 0.3, hairCol, 0.04);
-      hbox(0.25, 1.94, -0.02, 0.09, 0.4, 0.3, hairCol, 0.04);
+      hairEl(0, 2.053, -0.026, 0.199, 0.116, 0.198);
+      hairEl(0, 2.115, -0.252, 0.116, 0.116, 0.108);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.172, 2.010, -0.020], [s2 * 0.192, 1.900, -0.035], [s2 * 0.184, 1.800, -0.030]], [0.056, 0.046, 0.022]);
+      }
     } else if (hs === 'waves') {
-      hbox(0, 2.15, -0.02, 0.56, 0.17, 0.54, hairCol, 0.08);
-      hbox(0, 1.68, -0.24, 0.54, 0.98, 0.18, hairCol, 0.07);
-      limb([-0.26, 2.02, 0.02], [-0.3, 1.4, 0.04], 0.11, 0.07, hairCol, 0.08, 3);
-      limb([0.26, 2.02, 0.02], [0.3, 1.4, 0.04], 0.11, 0.07, hairCol, 0.08, 3);
-      limb([-0.12, 2.2, 0.08], [-0.16, 1.99, 0.24], 0.1, 0.05, hairCol, 0.08, 3);
+      hairEl(0, 2.064, -0.028, 0.210, 0.128, 0.210);
+      lock([[0, 2.010, -0.112], [0, 1.850, -0.172], [0, 1.620, -0.190], [0, 1.400, -0.178]], [0.136, 0.128, 0.112, 0.048]);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.182, 2.010, -0.010], [s2 * 0.218, 1.840, 0.004], [s2 * 0.206, 1.640, -0.020], [s2 * 0.188, 1.470, -0.040]], [0.066, 0.064, 0.050, 0.024]);
+        lock([[s2 * 0.120, 2.080, 0.084], [s2 * 0.146, 2.036, 0.148], [s2 * 0.142, 2.000, 0.160]], [0.044, 0.034, 0.015]);
+      }
     } else if (hs === 'longWavy') {
-      hbox(0, 2.14, -0.02, 0.54, 0.16, 0.54, hairCol, 0.05);
-      hbox(0, 1.76, -0.24, 0.54, 0.84, 0.18, hairCol, 0.04);
-      limb([-0.26, 2.02, 0.0], [-0.3, 1.5, 0.02], 0.12, 0.08, hairCol, 0.05, 3);
-      limb([0.26, 2.02, 0.0], [0.3, 1.5, 0.02], 0.12, 0.08, hairCol, 0.05, 3);
-      { const p = loc(0, 1.7, 0.19); addBox(p[0], p[1], p[2], 0.3, 0.16, 0.1, hairCol, yaw, 0.05); }
+      hairEl(0, 2.056, -0.026, 0.204, 0.122, 0.202);
+      lock([[0, 2.000, -0.112], [0, 1.850, -0.168], [0, 1.680, -0.180], [0, 1.520, -0.172]], [0.132, 0.122, 0.098, 0.042]);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.178, 2.000, -0.010], [s2 * 0.206, 1.840, 0.000], [s2 * 0.198, 1.680, -0.022], [s2 * 0.180, 1.540, -0.036]], [0.062, 0.058, 0.046, 0.022]);
+      }
     } else if (hs === 'sweptWhite') {
-      hbox(0, 2.15, -0.04, 0.54, 0.17, 0.58, hairCol, 0.09);
-      hbox(0, 2.02, -0.22, 0.46, 0.34, 0.18, hairCol, 0.07);
-      limb([-0.22, 2.1, 0.1], [-0.12, 2.24, 0.2], 0.09, 0.05, hairCol, 0.09, 3);
-      limb([0.22, 2.1, 0.1], [0.12, 2.24, 0.2], 0.09, 0.05, hairCol, 0.09, 3);
+      hairEl(0, 2.068, -0.036, 0.208, 0.120, 0.208);
+      hairEl(0, 1.980, -0.108, 0.186, 0.135, 0.126);
+      lock([[-0.140, 2.076, 0.050], [-0.170, 2.150, 0.060], [-0.196, 2.196, 0.026]], [0.048, 0.044, 0.016]);
+      lock([[-0.020, 2.090, 0.056], [-0.010, 2.170, 0.080], [-0.030, 2.222, 0.046]], [0.054, 0.048, 0.016]);
+      lock([[0.110, 2.080, 0.046], [0.120, 2.150, 0.060], [0.104, 2.200, 0.020]], [0.048, 0.042, 0.016]);
     } else if (hs === 'longPlatinum') {
-      hbox(0, 2.15, -0.02, 0.54, 0.16, 0.54, hairCol, 0.1);
-      hbox(0, 1.76, -0.24, 0.54, 0.82, 0.18, hairCol, 0.08);
-      limb([-0.27, 2.04, 0.0], [-0.31, 1.42, -0.02], 0.1, 0.07, hairCol, 0.09, 3);
-      limb([0.27, 2.04, 0.0], [0.31, 1.42, -0.02], 0.1, 0.07, hairCol, 0.09, 3);
+      hairEl(0, 2.060, -0.030, 0.208, 0.110, 0.208);
+      lock([[0, 2.000, -0.110], [0, 1.840, -0.164], [0, 1.640, -0.176], [0, 1.470, -0.170]], [0.130, 0.120, 0.100, 0.044], 0.10);
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.180, 2.000, -0.010], [s2 * 0.204, 1.840, -0.020], [s2 * 0.196, 1.660, -0.036], [s2 * 0.178, 1.520, -0.046]], [0.060, 0.056, 0.046, 0.022], 0.10);
+      }
     } else if (hs === 'spikyPink') {
-      hbox(0, 2.14, -0.01, 0.52, 0.16, 0.52, hairCol, 0.1);
-      limb([-0.2, 2.18, 0.05], [-0.34, 2.5, 0.1], 0.09, 0.02, hairCol, 0.12, 3);
-      limb([0.0, 2.2, 0.02], [0.02, 2.56, 0.0], 0.1, 0.02, hairCol, 0.12, 3);
-      limb([0.2, 2.18, 0.05], [0.32, 2.48, 0.12], 0.09, 0.02, hairCol, 0.12, 3);
-      limb([-0.05, 2.18, -0.16], [-0.08, 2.46, -0.3], 0.09, 0.02, hairCol, 0.12, 3);
-      limb([0.12, 2.16, -0.14], [0.2, 2.42, -0.26], 0.09, 0.02, hairCol, 0.12, 3);
+      hairEl(0, 2.054, -0.022, 0.200, 0.112, 0.196);
+      hairEl(0, 1.950, -0.108, 0.182, 0.140, 0.112);
+      const sp = [[-0.150, 2.080, 0.030, -0.300, 2.320, 0.070], [-0.050, 2.090, 0.040, -0.086, 2.344, 0.064], [0.060, 2.090, 0.036, 0.086, 2.350, 0.040],
+                  [0.150, 2.080, 0.020, 0.300, 2.316, 0.050], [-0.090, 2.040, -0.110, -0.130, 2.280, -0.220], [0.070, 2.040, -0.110, 0.110, 2.270, -0.216]];
+      for (let k = 0; k < sp.length; k++) {
+        const p = sp[k];
+        lock([[p[0], p[1], p[2]], [p[3], p[4], p[5]]], [0.056, 0.012], 0.12);
+      }
     } else if (hs === 'grizzled') {
-      hbox(0, 2.13, -0.02, 0.54, 0.15, 0.54, hairCol, 0.05);
-      hbox(0, 1.94, -0.2, 0.5, 0.4, 0.14, hairCol, 0.04);
-      { const p = loc(0, 1.7, 0.19); addBox(p[0], p[1], p[2], 0.32, 0.2, 0.12, hairCol, yaw, 0.05); }
+      hairEl(0, 2.054, -0.024, 0.203, 0.120, 0.198);
+      hairEl(0, 1.950, -0.112, 0.184, 0.144, 0.116);
+      lock([[-0.120, 2.080, 0.054], [-0.146, 2.040, 0.124], [-0.150, 2.004, 0.144]], [0.044, 0.036, 0.015]);
+      lock([[0.090, 2.082, 0.054], [0.126, 2.040, 0.122], [0.136, 2.004, 0.140]], [0.044, 0.036, 0.015]);
     } else if (hs && hs !== 'bald') {
-      hbox(0, 2.14, -0.01, 0.52, 0.16, 0.52, hairCol, 0.05);
-      hbox(0, 1.94, -0.2, 0.48, 0.38, 0.14, hairCol, 0.04);
-      limb([-0.12, 2.18, 0.1], [-0.08, 2.0, 0.22], 0.1, 0.05, hairCol, 0.05, 3);
-    }
-    if (look.beard === 'long') {
-      limb([0, 1.72, 0.19], [0, 1.28, 0.25], 0.14, 0.09, hairCol, 0.09, 4);
-      limb([0, 1.28, 0.25], [0, 0.95, 0.26], 0.09, 0.03, hairCol, 0.09, 3);
-      limb([-0.14, 1.74, 0.16], [-0.2, 1.45, 0.2], 0.07, 0.04, hairCol, 0.09, 3);
-      limb([0.14, 1.74, 0.16], [0.2, 1.45, 0.2], 0.07, 0.04, hairCol, 0.09, 3);
-    } else if (look.beard === 'short' && hs !== 'grizzled') {
-      { const p = loc(0, 1.7, 0.19); addBox(p[0], p[1], p[2], 0.3, 0.15, 0.1, hairCol, yaw, 0.05); }
-    }
-    // pointed wizard hat
-    if (look.hat) {
-      const hc = look.hatCol || robe, hc2 = [Math.round(hc[0] * 0.75), Math.round(hc[1] * 0.75), Math.round(hc[2] * 0.82)];
-      { const p = loc(0, 2.13, 0); addBox(p[0], p[1], p[2], 0.82, 0.07, 0.82, hc2, yaw, 0.06); }
-      prism(0, 0, 2.15, 2.46, 0.32, 0.22, 5, hc, 0.05, 0.95, 0, false, false);
-      prism(0, -0.05, 2.46, 2.72, 0.22, 0.13, 5, hc, 0.05, 0.95, 0, false, false);
-      prism(0, -0.14, 2.72, 2.95, 0.13, 0.02, 5, hc2, 0.05, 0.95, 0, false, false);
+      hairEl(0, 2.054, -0.024, 0.203, 0.120, 0.198);
+      hairEl(0, 1.952, -0.116, 0.192, 0.142, 0.116);
+      lock([[-0.060, 2.076, 0.080], [-0.078, 2.036, 0.148], [-0.080, 2.002, 0.162]], [0.046, 0.036, 0.015]);
+      lock([[0.060, 2.076, 0.080], [0.080, 2.036, 0.148], [0.082, 2.002, 0.160]], [0.046, 0.036, 0.015]);
     }
 
-    // arms & wand
+    // ===== beards =====
+    if (look.beard === 'long') {
+      meshTube(emit, [[0, 1.706, 0.150], [0, 1.560, 0.190], [0, 1.360, 0.202], [0, 1.140, 0.176], [0, 0.960, 0.126]], [0.088, 0.106, 0.086, 0.052, 0.014], H, { segs: S(6, 7, 8), em: 0.10, mt: hM, cap1: true });
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[s2 * 0.080, 1.706, 0.126], [s2 * 0.114, 1.560, 0.152], [s2 * 0.106, 1.420, 0.156]], [0.052, 0.046, 0.018], 0.09);
+        lock([[0.000, 1.838, 0.172], [s2 * 0.050, 1.816, 0.166], [s2 * 0.092, 1.786, 0.152]], [0.026, 0.022, 0.010], 0.10);
+      }
+    } else if (look.beard === 'short') {
+      meshEllipsoid(emit, 0, 1.700, 0.070, 0.116, 0.086, 0.098, H, { rings: 4, segs: S(8, 10, 12), em: 0.06, mt: hM });
+      for (let s2 = -1; s2 <= 1; s2 += 2) {
+        lock([[0.002, 1.836, 0.170], [s2 * 0.050, 1.814, 0.164], [s2 * 0.090, 1.786, 0.150]], [0.024, 0.020, 0.009], 0.08);
+      }
+    }
+
+    // ===== hats (curved wizard hats) =====
+    if (look.hat) {
+      const hc = look.hatCol || robe, hcD = mulc(hc, 0.74);
+      const hk = look.hatStyle === 'mini' ? 0.84 : 1;
+      meshLathe(emit, [[2.090, 0.44 * hk], [2.110, 0.40 * hk], [2.132, 0.30 * hk], [2.152, 0.23 * hk]], hc, {
+        segs: S(10, 12, 14), rz: 0.98, em: 0.04, mt: MAT.cloth, aoFn: (y) => 0.82 + 0.18 * Math.min(1, (y - 2.05) / 0.12)
+      });
+      const tipK = look.hatStyle === 'mini' ? 0.5 : 1;
+      meshLathe(emit, [
+        [2.125, 0.250 * hk, 0, 0], [2.300, 0.216 * hk, 0, -0.004], [2.470, 0.170 * hk, 0, -0.030 * tipK],
+        [2.630, 0.120 * hk, 0, -0.080 * tipK], [2.770, 0.070 * hk, 0, -0.150 * tipK], [2.880, 0.026 * hk, 0, -0.235 * tipK], [2.935, 0.010 * hk, 0, -0.300 * tipK]
+      ], hc, { segs: S(10, 12, 14), rz: 0.98, em: 0.04, mt: MAT.cloth });
+      meshLathe(emit, [[2.146, 0.256 * hk], [2.190, 0.248 * hk]], trim, { segs: S(10, 12, 14), rz: 0.98, em: 0.30, mt: MAT.metal });
+    }
+
+    // ===== arms: joints follow the same pose logic as before =====
     const armSwing = stride * 0.12;
-    let rE = [0.44 + cp * 0.05, 1.18 + cp * 0.14 - stunW * 0.25, 0.05 + armSwing + cp * 0.16];
-    let rH = [0.40 + cp * 0.02, 1.0 + cp * 0.3 - stunW * 0.45, 0.22 + cp * 0.44];
-    let lE = [-0.44 - cp * 0.02, 1.16 + cp * 0.1 - stunW * 0.25, 0.03 - armSwing + cp * 0.12];
-    let lH = [-0.4 + cp * 0.2, 0.96 + cp * 0.22 - stunW * 0.45, 0.16 + cp * 0.42];
+    let rE = [0.345 + cp * 0.05, 1.175 + cp * 0.14 - stunW * 0.25, 0.05 + armSwing + cp * 0.16];
+    let rH = [0.305 + cp * 0.02, 0.995 + cp * 0.30 - stunW * 0.45, 0.22 + cp * 0.44];
+    let lE = [-0.345 - cp * 0.02, 1.160 + cp * 0.10 - stunW * 0.25, 0.03 - armSwing + cp * 0.12];
+    let lH = [-0.305 + cp * 0.20, 0.96 + cp * 0.22 - stunW * 0.45, 0.16 + cp * 0.42];
     if (shP) {
-      rE = [0.42, 1.3, 0.16]; rH = [0.34, 1.34, 0.5];
-      lE = [-0.42, 1.3, 0.16]; lH = [-0.34, 1.34, 0.5];
+      rE = [0.35, 1.30, 0.16]; rH = [0.28, 1.34, 0.50];
+      lE = [-0.35, 1.30, 0.16]; lH = [-0.28, 1.34, 0.50];
     }
     if (f.dance > 0) {
       const dw = Math.sin(t * 14);
-      rH = [0.46 + dw * 0.12, 1.5 + dw * 0.3, 0.18]; rE = [0.44, 1.24 + dw * 0.12, 0.05];
-      lH = [-0.46 - dw * 0.12, 1.5 - dw * 0.3, 0.18]; lE = [-0.44, 1.24 - dw * 0.12, 0.05];
+      rH = [0.40 + dw * 0.12, 1.5 + dw * 0.3, 0.18]; rE = [0.38, 1.24 + dw * 0.12, 0.05];
+      lH = [-0.40 - dw * 0.12, 1.5 - dw * 0.3, 0.18]; lE = [-0.38, 1.24 - dw * 0.12, 0.05];
     }
     if (salP > 0) {
-      // dueling-club salute: wand raised in front of the face, free hand across the chest
       const k = salP, ln = (p, q) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
       rH = ln(rH, [0.17, 1.58, 0.36]); rE = ln(rE, [0.41, 1.30, 0.17]);
       lH = ln(lH, [-0.16, 1.20, 0.26]); lE = ln(lE, [-0.42, 1.26, 0.10]);
     }
-    const rS = [0.3, 1.44, 0], lS = [-0.3, 1.44, 0];
-    limb(rS, rE, 0.115, 0.095, robe, 0.03, 4);
-    limb(rE, rH, 0.09, 0.075, robe, 0.03, 4);
-    limb([rE[0] * 0.74 + rH[0] * 0.26, rE[1] * 0.74 + rH[1] * 0.26, rE[2] * 0.74 + rH[2] * 0.26], [rE[0] * 0.44 + rH[0] * 0.56, rE[1] * 0.44 + rH[1] * 0.56, rE[2] * 0.44 + rH[2] * 0.56], 0.095, 0.088, accent, 0.12, 3);
-    limb(rH, [rH[0] + 0.02, rH[1] - 0.02, rH[2] + 0.05], 0.07, 0.06, skin, 0.07, 3);
-    limb(lS, lE, 0.115, 0.095, robe, 0.03, 4);
-    limb(lE, lH, 0.09, 0.075, robe, 0.03, 4);
-    limb([lE[0] * 0.74 + lH[0] * 0.26, lE[1] * 0.74 + lH[1] * 0.26, lE[2] * 0.74 + lH[2] * 0.26], [lE[0] * 0.44 + lH[0] * 0.56, lE[1] * 0.44 + lH[1] * 0.56, lE[2] * 0.44 + lH[2] * 0.56], 0.095, 0.088, accent, 0.12, 3);
-    limb(lH, [lH[0] - 0.02, lH[1] - 0.02, lH[2] + 0.05], 0.07, 0.06, skin, 0.07, 3);
+    const rS = [0.238, 1.462, 0.0], lS = [-0.238, 1.462, 0.0];
+    const sleeve = (S0, E0, H0) => {
+      const dir = norm3([H0[0] - E0[0], H0[1] - E0[1], H0[2] - E0[2]]);
+      const sh0 = [S0[0] - (E0[0] - S0[0]) * 0.28, S0[1] - (E0[1] - S0[1]) * 0.28, S0[2]];
+      const m1 = [(S0[0] + E0[0]) * 0.5, (S0[1] + E0[1]) * 0.5 + 0.012, (S0[2] + E0[2]) * 0.5];
+      const m2 = [(E0[0] + H0[0]) * 0.5, (E0[1] + H0[1]) * 0.5, (E0[2] + H0[2]) * 0.5];
+      const cuf = [H0[0] - dir[0] * 0.015, H0[1] - dir[1] * 0.015, H0[2] - dir[2] * 0.015];
+      // one continuous sculpted sleeve: rounded shoulder cap -> upper arm -> elbow -> bell cuff
+      meshTube(emit, [sh0, S0, m1, E0, m2, cuf], [0.076, 0.100, 0.090, 0.081, 0.080, 0.094], robe, {
+        segs: S(6, 7, 8), em: 0.04, mt: MAT.robe, cap0: true, cap1: true, capCol: robeDeep
+      });
+      const c0 = [cuf[0] - dir[0] * 0.036, cuf[1] - dir[1] * 0.036, cuf[2] - dir[2] * 0.036];
+      meshTube(emit, [c0, cuf], [0.088, 0.098], accent, { segs: S(6, 7, 8), em: 0.12, mt: MAT.cloth, cap1: false });
+      const hp = [H0[0] + dir[0] * 0.045, H0[1] + dir[1] * 0.045 - 0.006, H0[2] + dir[2] * 0.045];
+      meshEllipsoid(emit, hp[0], hp[1], hp[2], 0.045, 0.055, 0.042, mixc(skinTone, [206, 152, 128], 0.12), { rings: 2, segs: S(5, 6, 7), em: 0.04, mt: MAT.skin });
+      return hp;
+    };
+    sleeve(rS, rE, rH);
+    const lHand = sleeve(lS, lE, lH);
 
-    // wand
+    // ===== wand (smooth lathe shaft + grip bands + pommel + style ornaments + ember tip) =====
     const wspec = WANDS[c.id] || WANDS.harry, wlen = wspec.len, curve = wspec.curve, wstyle = wspec.style;
     const wcol = c.wandCol || [120, 80, 44];
     const elev = -0.22 + cp * 1.05 + (shP ? 0.16 : 0) + Math.sin(t * 1.8 + (f.side || 0)) * 0.04 + salP * 1.28;
@@ -1901,52 +2333,65 @@
       else if (wstyle === 'crescent') { off *= 1.4; }
       return [wb[0] + wd[0] * (u * wlen) + wSide[0] * off, wb[1] + wd[1] * (u * wlen) + dy, wb[2] + wd[2] * (u * wlen) + wSide[2] * off];
     };
-    const segs = 4; let prevW = ptAt(0);
-    for (let i = 1; i <= segs; i++) {
-      const cur = ptAt(i / segs), r0 = 0.036 - 0.014 * (i - 1) / segs, r1 = 0.036 - 0.014 * i / segs;
-      limb(prevW, cur, r0, r1, wcol, 0.17, 3); prevW = cur;
-    }
-    // pommel
-    const pomCol = (wstyle === 'hook') ? [224, 214, 190] : (wstyle === 'elder' ? [206, 190, 148] : (wstyle === 'serpent' ? [198, 206, 214] : [Math.round(wcol[0] * 0.72), Math.round(wcol[1] * 0.72), Math.round(wcol[2] * 0.72)]));
-    limb(ptAt(-0.05), ptAt(0.01), 0.03, 0.048, pomCol, 0.22, 4);
-    // handle wrap
-    const wrapCol = (wstyle === 'wrap') ? [88, 58, 36] : (wstyle === 'serpent' ? [22, 20, 24] : (wstyle === 'elder' ? [64, 48, 38] : [Math.round(wcol[0] * 0.62), Math.round(wcol[1] * 0.62), Math.round(wcol[2] * 0.62)]));
-    limb(ptAt(0.03), ptAt(0.22), 0.043, 0.037, wrapCol, 0.14, 4);
+    const wseg = S(2, 3, 3);
+    const wpts = [], wrad = [];
+    for (let i = 0; i <= wseg; i++) { const u = i / wseg; wpts.push(ptAt(u)); wrad.push(0.026 - 0.015 * u); }
+    meshTube(emit, wpts, wrad, wcol, { segs: S(4, 5, 6), em: 0.16, mt: MAT.wood, cap1: true, capCol: mulc(wcol, 1.2) });
+    const pomCol = (wstyle === 'hook') ? [224, 214, 190] : (wstyle === 'elder' ? [206, 190, 148] : (wstyle === 'serpent' ? [198, 206, 214] : mulc(wcol, 0.72)));
+    const pm = ptAt(-0.02);
+    meshEllipsoid(emit, pm[0], pm[1], pm[2], 0.036, 0.036, 0.036, pomCol, { rings: 1, segs: S(4, 5, 6), em: 0.24, mt: wstyle === 'serpent' || wstyle === 'hook' ? MAT.metal : MAT.wood });
+    const wtube = (u0, u1, r0, r1, rgb, em, mt) => {
+      const a = ptAt(u0), b = ptAt(u1), m = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+      meshTube(emit, [a, b], [r0, r1], rgb, { segs: S(4, 5, 6), em: em, mt: mt, cap1: true });
+    };
+    const wrapCol = (wstyle === 'wrap') ? [88, 58, 36] : (wstyle === 'serpent' ? [22, 20, 24] : (wstyle === 'elder' ? [64, 48, 38] : mulc(wcol, 0.60)));
+    wtube(0.03, 0.22, 0.031, 0.028, wrapCol, 0.14, MAT.leather);
     if (wstyle === 'twist' || wstyle === 'ring' || wstyle === 'band') {
-      limb(ptAt(0.235), ptAt(0.262), 0.046, 0.044, [214, 178, 84], 0.3, 4);
-      limb(ptAt(0.3), ptAt(0.322), 0.043, 0.041, [214, 178, 84], 0.3, 4);
+      wtube(0.235, 0.262, 0.030, 0.029, [214, 178, 84], 0.34, MAT.metal);
+      wtube(0.300, 0.322, 0.028, 0.027, [214, 178, 84], 0.34, MAT.metal);
     } else if (wstyle === 'elder') {
-      for (let k = 0; k < 3; k++) { const u = 0.42 + k * 0.19; limb(ptAt(u - 0.032), ptAt(u + 0.032), 0.06, 0.055, [218, 206, 172], 0.24, 5); }
+      for (let k = 0; k < 3; k++) { const u = 0.42 + k * 0.19; wtube(u - 0.032, u + 0.032, 0.041, 0.038, [218, 206, 172], 0.26, MAT.metal); }
     } else if (wstyle === 'serpent') {
-      limb(ptAt(0.88), ptAt(1.03), 0.062, 0.036, [200, 208, 216], 0.26, 4);
-      limb(ptAt(0.95), ptAt(1.09), 0.032, 0.02, [188, 198, 208], 0.22, 3);
-      limb(ptAt(0.36), ptAt(0.42), 0.05, 0.045, [210, 174, 84], 0.3, 4);
+      wtube(0.88, 1.03, 0.044, 0.030, [200, 208, 216], 0.30, MAT.metal);
+      wtube(0.95, 1.09, 0.026, 0.016, [188, 198, 208], 0.26, MAT.metal);
+      wtube(0.36, 0.42, 0.034, 0.031, [210, 174, 84], 0.34, MAT.metal);
     } else if (wstyle === 'talon') {
       const tp = ptAt(0.94);
-      limb(tp, [tp[0] + wSide[0] * 0.07 + wd[0] * 0.1, tp[1] + wSide[0] * 0.0 + 0.04 + wd[1] * 0.1, tp[2] + wSide[2] * 0.07 + wd[2] * 0.1], 0.032, 0.008, wcol, 0.18, 3);
-      limb(tp, [tp[0] - wSide[0] * 0.07 + wd[0] * 0.1, tp[1] - 0.04 + wd[1] * 0.1, tp[2] - wSide[2] * 0.07 + wd[2] * 0.1], 0.032, 0.008, wcol, 0.18, 3);
+      wtube(0.94, 1.06, 0.03, 0.009, wcol, 0.18, MAT.wood);
+      meshTube(emit, [tp, [tp[0] + wSide[0] * 0.07 + wd[0] * 0.1, tp[1] + 0.04 + wd[1] * 0.1, tp[2] + wSide[2] * 0.07 + wd[2] * 0.1]], [0.026, 0.007], wcol, { segs: 5, em: 0.18, mt: MAT.wood, cap1: true });
+      meshTube(emit, [tp, [tp[0] - wSide[0] * 0.07 + wd[0] * 0.1, tp[1] - 0.04 + wd[1] * 0.1, tp[2] - wSide[2] * 0.07 + wd[2] * 0.1]], [0.026, 0.007], wcol, { segs: 5, em: 0.18, mt: MAT.wood, cap1: true });
     } else if (wstyle === 'crescent') {
       const tp = ptAt(0.95);
-      limb(tp, [tp[0] + wSide[0] * 0.09 + wd[0] * 0.05, tp[1] + 0.05, tp[2] + wSide[2] * 0.09 + wd[2] * 0.05], 0.034, 0.012, [228, 218, 240], 0.24, 3);
+      meshTube(emit, [tp, [tp[0] + wSide[0] * 0.09 + wd[0] * 0.05, tp[1] + 0.05, tp[2] + wSide[2] * 0.09 + wd[2] * 0.05]], [0.028, 0.012], [228, 218, 240], 0.26, MAT.metal);
     } else if (wstyle === 'gnarl') {
-      limb(ptAt(0.46), ptAt(0.52), 0.058, 0.05, [92, 72, 48], 0.18, 4);
-      limb(ptAt(0.68), ptAt(0.73), 0.054, 0.046, [92, 72, 48], 0.18, 4);
-      limb(ptAt(0.3), ptAt(0.34), 0.05, 0.048, [140, 146, 156], 0.28, 4);
+      wtube(0.46, 0.52, 0.042, 0.036, [92, 72, 48], 0.18, MAT.wood);
+      wtube(0.68, 0.73, 0.038, 0.033, [92, 72, 48], 0.18, MAT.wood);
+      wtube(0.30, 0.34, 0.033, 0.031, [140, 146, 156], 0.30, MAT.metal);
     } else if (wstyle === 'knob') {
-      limb(ptAt(0.03), ptAt(0.14), 0.052, 0.046, [Math.round(wcol[0] * 0.7), Math.round(wcol[1] * 0.7), Math.round(wcol[2] * 0.7)], 0.14, 4);
+      wtube(0.03, 0.14, 0.038, 0.034, mulc(wcol, 0.7), 0.14, MAT.wood);
     } else if (wstyle === 'spiral') {
-      limb(ptAt(0.28), ptAt(0.3), 0.045, 0.043, [214, 178, 84], 0.28, 4);
-      limb(ptAt(0.55), ptAt(0.57), 0.042, 0.04, [214, 178, 84], 0.26, 4);
+      wtube(0.28, 0.30, 0.030, 0.029, [214, 178, 84], 0.30, MAT.metal);
+      wtube(0.55, 0.57, 0.028, 0.027, [214, 178, 84], 0.28, MAT.metal);
     }
-    // tip + trail
+    // fingers curled around the grip (wand hand)
+    {
+      for (let k = 0; k < 3; k++) {
+        const off = (k - 1) * 0.024;
+        const p0 = [wb[0] + wSide[0] * off - wd[0] * 0.015, wb[1] - 0.012 + (k === 1 ? 0.012 : 0), wb[2] + wSide[2] * off - wd[2] * 0.015];
+        meshTube(emit, [p0, [p0[0] + wd[0] * 0.062 + 0.006, p0[1] + wd[1] * 0.062, p0[2] + wd[2] * 0.062 + 0.004]], [0.016, 0.013], skinTone, { segs: 4, em: 0.05, mt: MAT.skin, cap1: true });
+      }
+    }
+    // wand tip ember (brightens smoothly while casting)
     const tipL = ptAt(1.0), tipW = loc(tipL[0], tipL[1], tipL[2]);
     f.tip = { x: tipW[0], y: tipW[1], z: tipW[2] };
+    const coreC = hexRGB(wspec.core || '#ffd76a');
+    meshEllipsoid(emit, tipL[0] + wd[0] * 0.012, tipL[1] + wd[1] * 0.012, tipL[2] + wd[2] * 0.012, 0.020 + cp * 0.014, 0.020 + cp * 0.014, 0.020 + cp * 0.014, coreC, { rings: 1, segs: 6, em: 0.55 + cp * 0.45, mt: MAT.flat });
     if (!f.trail) f.trail = [];
     f.trail.push({ x: tipW[0], y: tipW[1], z: tipW[2], t: t });
     while (f.trail.length > 14 || (f.trail.length && t - f.trail[0].t > 0.3)) f.trail.shift();
 
-    // eye / head anchors for additive pass
-    f.eyeL = loc(-0.085, 1.9, 0.23); f.eyeR = loc(0.085, 1.9, 0.23); f.headPos = loc(0, 2.06, 0);
+    // eye / head anchors for the additive pass (glasses, eye glow, stun stars)
+    f.eyeL = loc(-eyeX, eyeY, eyeZ + 0.004); f.eyeR = loc(eyeX, eyeY, eyeZ + 0.004); f.headPos = loc(0, 2.06, 0);
     flashK = 0; ambBoost = 0;
   }
   // ---------- additive FX helpers ----------
@@ -2003,10 +2448,12 @@
   function drawWindowPane(axis, fixed, w) {
     const P = (a, y) => axis === 'x' ? [a, y, fixed] : [fixed, y, a];
     const l = w.c - w.hw, r = w.c + w.hw;
-    const wp = [P(l, w.sill), P(r, w.sill), P(r, w.spring), P(w.c, w.apex), P(l, w.spring)];
+    const at = archTop(w, 5);
+    const wp = [P(l, w.sill), P(r, w.sill)];
+    for (let i = at.length - 1; i >= 0; i--) wp.push(P(at[i][0], at[i][1]));
     const sp = [];
     for (let i = 0; i < wp.length; i++) { const q = projectPt(wp[i][0], wp[i][1], wp[i][2]); if (!q) return; sp.push(q); }
-    const top = sp[3], bot = sp[0];
+    const top = sp[Math.floor(sp.length * 0.55)], bot = sp[0];
     ctx.save();
     ctx.beginPath(); ctx.moveTo(sp[0].x, sp[0].y); for (let i = 1; i < sp.length; i++) ctx.lineTo(sp[i].x, sp[i].y); ctx.closePath(); ctx.clip();
     const g = ctx.createLinearGradient(top.x, top.y, bot.x, bot.y);
@@ -2048,6 +2495,23 @@
       ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.lineTo(pc.x, pc.y); ctx.lineTo(pd.x, pd.y); ctx.closePath(); ctx.fill();
       ctx.globalAlpha = 1;
       floorPool(landX, landZ, 2.5, cb, 0.2);
+    }
+    // soft diagonal moonlight shafts spilling from the tall side windows
+    for (let si = -1; si <= 1; si += 2) {
+      for (let i = 0; i < sideWins.length; i++) {
+        const w = sideWins[i], cb = w.cb || '#cfe0ff';
+        const x0 = si * (HX - 0.2);
+        const a = projectPt(x0, w.sill + 0.4, w.c), b = projectPt(x0, w.sill + 0.4, w.c + w.hw);
+        const c2 = projectPt(x0 - si * 3.6, 0.05, w.c + w.hw * 1.5), d2 = projectPt(x0 - si * 3.6, 0.05, w.c - w.hw * 0.6);
+        if (!a || !b || !c2 || !d2) continue;
+        const g = ctx.createLinearGradient(a.x, a.y, d2.x, d2.y);
+        g.addColorStop(0, rgba(cb, 0.10)); g.addColorStop(0.55, rgba(cb, 0.045)); g.addColorStop(1, rgba(cb, 0));
+        ctx.globalAlpha = 0.75 + 0.25 * Math.sin(t * 0.9 + i * 2.1 + si);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c2.x, c2.y); ctx.lineTo(d2.x, d2.y); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+        floorPool(x0 - si * 2.6, w.c, 2.2, cb, 0.14);
+      }
     }
   }
   function drawFires() {
@@ -2093,16 +2557,21 @@
       const s = scorches[i], k = s.life / s.maxLife;
       floorPool(s.x, s.z, s.rad * (0.65 + 0.35 * k), s.hex, 0.42 * k);
     }
-    // wizard aura pool
+    // wizard aura pool + soft marble reflection
     if (gamePhase === 'select') return;
     const wl = [player, enemy];
     for (let i = 0; i < wl.length; i++) {
       const f = wl[i]; if (!f || !f.char) continue;
       const cp = f.castAnim > 0 ? Math.sin(Math.min(1, f.castAnim) * Math.PI) : 0;
       const core = (WANDS[f.char.id] && WANDS[f.char.id].core) || '#ffd76a';
+      // mirror-like floor reflection: robe + accent sheen stretched toward the camera
+      const rc = f.char.robe, ac = f.char.accent;
+      floorPool(f.x, f.z + 0.18, 0.78, '#' + hex2(rc), 0.30);
+      floorPool(f.x, f.z + 0.44, 0.46, '#' + hex2(ac), 0.20 + cp * 0.1);
       floorPool(f.x, f.z, 1.25 + cp * 0.5, f.lastHex || core, 0.3 + cp * 0.3);
     }
   }
+  function hex2(rgb) { const h = (v) => ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); return h(rgb[0]) + h(rgb[1]) + h(rgb[2]); }
 
   // ---------- shield dome ----------
   function drawShield(f) {
@@ -2230,7 +2699,7 @@
     if (f.eyeL && f.eyeR && faceVis) {
       const eL = projectPt(f.eyeL[0], f.eyeL[1], f.eyeL[2]), eR = projectPt(f.eyeR[0], f.eyeR[1], f.eyeR[2]);
       if (eL && eR) {
-        const rEye = 0.075 * eL.s;
+        const rEye = 0.050 * eL.s;
         if (look.eyes === 'redSlit') {
           glowScreen(eL.x, eL.y, rEye * 1.8, '#ff2a2a', 0.85 + 0.15 * Math.sin(t * 9));
           glowScreen(eR.x, eR.y, rEye * 1.8, '#ff2a2a', 0.85 + 0.15 * Math.sin(t * 9));
@@ -2247,22 +2716,25 @@
         }
         if (look.glasses) {
           ctx.strokeStyle = look.glasses === 'square' ? '#dfe8f2' : '#ffe08a'; ctx.lineCap = 'round';
-          ctx.lineWidth = Math.max(1.2, 0.022 * eL.s);
+          ctx.lineWidth = Math.max(1.1, 0.016 * eL.s);
           if (look.glasses === 'round') {
             ctx.globalAlpha = 0.95;
-            ctx.beginPath(); ctx.arc(eL.x, eL.y, rEye * 1.75, 0, 6.2832); ctx.stroke();
-            ctx.beginPath(); ctx.arc(eR.x, eR.y, rEye * 1.75, 0, 6.2832); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(eL.x + rEye * 1.75, eL.y); ctx.lineTo(eR.x - rEye * 1.75, eR.y); ctx.stroke();
+            const gr = rEye * 1.34;
+            ctx.beginPath(); ctx.arc(eL.x, eL.y, gr, 0, 6.2832); ctx.stroke();
+            ctx.beginPath(); ctx.arc(eR.x, eR.y, gr, 0, 6.2832); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(eL.x + gr, eL.y); ctx.lineTo(eR.x - gr, eR.y); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(eL.x - gr, eL.y); ctx.lineTo(eL.x - gr * 1.6, eL.y - gr * 0.1); ctx.moveTo(eR.x + gr, eR.y); ctx.lineTo(eR.x + gr * 1.6, eR.y - gr * 0.1); ctx.stroke();
           } else if (look.glasses === 'halfmoon') {
             ctx.globalAlpha = 0.95;
-            ctx.beginPath(); ctx.arc(eL.x, eL.y, rEye * 1.7, 0.15, Math.PI - 0.15); ctx.stroke();
-            ctx.beginPath(); ctx.arc(eR.x, eR.y, rEye * 1.7, 0.15, Math.PI - 0.15); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(eL.x - rEye * 1.7, eL.y); ctx.lineTo(eL.x + rEye * 1.7, eL.y); ctx.moveTo(eR.x - rEye * 1.7, eR.y); ctx.lineTo(eR.x + rEye * 1.7, eR.y); ctx.stroke();
+            const gr = rEye * 1.55;
+            ctx.beginPath(); ctx.arc(eL.x, eL.y, gr, 0.18, Math.PI - 0.18); ctx.stroke();
+            ctx.beginPath(); ctx.arc(eR.x, eR.y, gr, 0.18, Math.PI - 0.18); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(eL.x - gr, eL.y); ctx.lineTo(eL.x + gr, eL.y); ctx.moveTo(eR.x - gr, eR.y); ctx.lineTo(eR.x + gr, eR.y); ctx.stroke();
           } else if (look.glasses === 'square') {
             ctx.globalAlpha = 0.95;
-            const s2 = rEye * 1.55;
-            ctx.strokeRect(eL.x - s2, eL.y - s2 * 0.82, s2 * 2, s2 * 1.64);
-            ctx.strokeRect(eR.x - s2, eR.y - s2 * 0.82, s2 * 2, s2 * 1.64);
+            const s2 = rEye * 1.28;
+            ctx.strokeRect(eL.x - s2, eL.y - s2 * 0.8, s2 * 2, s2 * 1.6);
+            ctx.strokeRect(eR.x - s2, eR.y - s2 * 0.8, s2 * 2, s2 * 1.6);
             ctx.beginPath(); ctx.moveTo(eL.x + s2, eL.y); ctx.lineTo(eR.x - s2, eR.y); ctx.stroke();
           }
           ctx.globalAlpha = 1;
@@ -2548,7 +3020,7 @@
     ctx.globalAlpha = 1;
   }
   function drawMotes() {
-    const t = globalTime, n = fxQ > 0.7 ? 44 : 18;
+    const t = globalTime, n = fxQ > 0.7 ? 30 : 14;
     for (let i = 0; i < n; i++) {
       const a = i * 2.399 + t * 0.12 * ((i % 3) + 1) * 0.4;
       const rad = 2 + ((i * 0.61) % 1) * 6.2;
@@ -2561,7 +3033,7 @@
   }
 
   // ---------- post FX ----------
-  let vignetteGrad = null, vignetteKey = '';
+  let vignetteGrad = null, vignetteKey = '', gradeGrad = null, gradeKey = '';
   function postFx() {
     const key = vw + 'x' + vh;
     if (vignetteKey !== key) {
@@ -2570,6 +3042,14 @@
       vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)'); vignetteGrad.addColorStop(0.72, 'rgba(2,4,12,0.22)'); vignetteGrad.addColorStop(1, 'rgba(1,2,8,0.62)');
     }
     ctx.fillStyle = vignetteGrad; ctx.fillRect(0, 0, vw, vh);
+    // warm/cool filmic colour grade: silver-blue moonlight above, golden candle warmth near the floor
+    if (!gradeGrad || gradeKey !== key) {
+      gradeKey = key;
+      gradeGrad = ctx.createLinearGradient(0, 0, 0, vh);
+      gradeGrad.addColorStop(0, 'rgba(84,120,226,0.10)'); gradeGrad.addColorStop(0.42, 'rgba(60,70,140,0.02)');
+      gradeGrad.addColorStop(0.7, 'rgba(255,150,70,0.04)'); gradeGrad.addColorStop(1, 'rgba(255,128,52,0.11)');
+    }
+    ctx.fillStyle = gradeGrad; ctx.fillRect(0, 0, vw, vh);
     // screen flash tint
     if (screenFlash) {
       const a = Math.min(0.55, screenFlash.a);
@@ -2633,7 +3113,9 @@
     pf.castAnim = cyc > 0.82 ? Math.max(0, 1 - (cyc - 0.82) / 0.18) : 0;
     pf.lastHex = SPELLS[c.spells[0]].hex; pf.hitFlash = 0; pf.stun = 0; pf.dance = 0; pf.dot = 0; pf.shield = 0; pf.fallProg = 0;
     if (!pf.trail) pf.trail = [];
-    setCamera(Math.sin(t * 0.5) * 0.28, 1.54, 3.14, 0, 1.1, 0);
+    const lookP = LOOKS[c.id] || LOOKS.harry;
+    const hatK = lookP.hat ? 1.19 : 1;
+    setCamera(Math.sin(t * 0.5) * 0.26, 1.62, 3.08 * hatK, 0, 1.24 + (lookP.hat ? 0.09 : 0), 0);
     // background stars in preview
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 26; i++) {
@@ -2644,16 +3126,17 @@
     ctx.restore(); ctx.globalAlpha = 1;
     solid.length = 0;
     // pedestal
-    addPrismG(0, 0, -0.02, 0.07, 0.64, 0.68, 12, [46, 48, 82], 0.12, true, false);
+    meshLathe(emitWorld, [[-0.08, 0.70], [-0.03, 0.705], [-0.002, 0.692], [0.006, 0.660], [0.004, 0.636]], [50, 52, 88], { segs: 20, em: 0.10, mt: MAT.stone, capT: true, capCol: [60, 62, 102] });
+    meshLathe(emitWorld, [[0.005, 0.668], [0.013, 0.660]], [212, 172, 78], { segs: 20, em: 0.32, mt: MAT.metal });
     buildWizardSolid(pf);
     drawSolids();
     ctx.globalCompositeOperation = 'lighter';
     floorPool(0, 0, 0.95, c.accent && c.accent.length ? '#ffd76a' : '#ffd76a', 0.45);
-    strokeCircle3D(0, 0.085, 0, 0.72, 0.72, '#ffd76a', 0.05, 0.8, t * 0.7, 24);
-    strokeCircle3D(0, 0.085, 0, 0.56, 0.56, '#cfe0ff', 0.025, 0.6, -t * 0.9, 20);
+    strokeCircle3D(0, 0.022, 0, 0.72, 0.72, '#ffd76a', 0.05, 0.8, t * 0.7, 24);
+    strokeCircle3D(0, 0.022, 0, 0.56, 0.56, '#cfe0ff', 0.025, 0.6, -t * 0.9, 20);
     for (let i = 0; i < 5; i++) {
       const a = t * 0.8 + i * 1.257;
-      const q = projectPt(Math.cos(a) * 0.66, 0.1, Math.sin(a) * 0.66);
+      const q = projectPt(Math.cos(a) * 0.66, 0.03, Math.sin(a) * 0.66);
       if (q) drawDiamond(q.x, q.y, Math.max(1.5, 0.06 * q.s), '#ffe9a8', 0.9, a);
     }
     drawWizardAuras(pf);
@@ -2899,6 +3382,19 @@
       glow3(A[0], yT, A[1], 0.16, '#ffffff', 0.85 * al);
     }
     glow3(cx, yT, cz, 1.25, team.col, 0.26 * al);
+    // sleek beveled crystal trim: inner inset frame lines + soft energy cap ring
+    const ins = 0.13, yIn0 = y0 + 0.11, yIn1 = yT - 0.11;
+    const xi0 = x0 + ins, xi1 = x1 - ins, zi0 = z0 + ins, zi1 = z1 - ins;
+    const bsI = [[xi0, zi0], [xi1, zi0], [xi1, zi1], [xi0, zi1]];
+    for (let i = 0; i < 4; i++) {
+      const A = bsI[i], B = bsI[(i + 1) % 4];
+      strokeLine3D(A[0], yIn0, A[1], B[0], yIn0, B[1], team.hi, 0.018, 0.42 * al);
+      strokeLine3D(A[0], yIn1, A[1], B[0], yIn1, B[1], team.hi, 0.018, 0.42 * al);
+      strokeLine3D(A[0], yIn0, A[1], A[0], yIn1, A[1], team.hi, 0.014, 0.34 * al);
+    }
+    strokeCircle3D(cx, yT, cz, hw * 1.02, hw * 1.02, team.hi, 0.032, 0.55 * al, tt * 0.6, 28);
+    strokeCircle3D(cx, yT, cz, hw * 0.76, hw * 0.76, '#ffffff', 0.016, 0.42 * al, -tt * 0.85, 22);
+    strokeCircle3D(cx, y0 + 0.03, cz, hw * 1.06, hw * 1.06, team.hi, 0.03, 0.5 * al, -tt * 0.4, 28);
     // rising motes inside the containment field
     for (let i = 0; i < 6; i++) {
       const ph = ((tt * 0.5 + i / 6 + seed * 0.23) % 1);
@@ -3216,8 +3712,7 @@
     const rematchBtn=document.getElementById('btn-rematch'), changeBtn=document.getElementById('btn-change-char'), ub=document.getElementById('unlock-banner');
     ub.classList.add('hidden');
     const reasonEl = document.getElementById('result-reason');
-    if (pendingResultReason) { reasonEl.textContent = pendingResultReason; reasonEl.classList.remove('hidden'); }
-    else reasonEl.classList.add('hidden');
+    if (reasonEl) { if (pendingResultReason) { reasonEl.textContent = pendingResultReason; reasonEl.classList.remove('hidden'); } else reasonEl.classList.add('hidden'); }
     const showUnlocks=(list)=>{
       if (list&&list.length>0) { ub.textContent=`🎉 새 캐릭터 해금: ${list.map(c=>`${c.icon} ${c.name}`).join(', ')}!`; ub.classList.remove('hidden'); }
     };
