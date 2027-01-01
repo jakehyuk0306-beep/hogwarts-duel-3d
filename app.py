@@ -3,10 +3,19 @@ import hmac
 import json
 import os
 import random
+import re
 import secrets
 import sqlite3
+import threading
 import time
 from flask import Flask, jsonify, request, send_from_directory
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except Exception:  # psycopg is only needed when DATABASE_URL (PostgreSQL) is configured
+    psycopg = None
+    dict_row = None
 
 app = Flask(__name__)
 
@@ -16,6 +25,24 @@ def serve_index():
 
 DATA_DIR = os.environ.get("DATA_DIR") or os.getcwd()
 DB_PATH = os.path.join(DATA_DIR, "hogwarts_duel.db")
+
+
+def normalize_database_url(raw):
+    """Normalize DATABASE_URL (e.g. Supabase Session Pooler) for psycopg."""
+    url = (raw or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://") and "sslmode=" not in url:
+        if url.endswith("?") or url.endswith("&"):
+            url += "sslmode=require"
+        elif "?" in url:
+            url += "&sslmode=require"
+        else:
+            url += "?sslmode=require"
+    return url, url.startswith("postgresql://")
+
+
+DATABASE_URL, USE_PG = normalize_database_url(os.environ.get("DATABASE_URL"))
 
 SELECT_DURATION = 15.0
 VS_DURATION = 3.5
@@ -48,7 +75,170 @@ def get_level(wins):
     return lv
 
 
-def get_db():
+# ---------------------------------------------------------------------------
+# Storage layer: PostgreSQL (DATABASE_URL) with automatic SQLite fallback.
+# The request handlers are written in SQLite style (`with get_db() as conn:`,
+# `?` placeholders, dict-like rows). DBConn translates that to psycopg3.
+# ---------------------------------------------------------------------------
+
+_PG_SCALAR_MAX_RE = re.compile(r"\bMAX\s*\(\s*0\s*,", re.IGNORECASE)
+
+
+class _InsertResult:
+    """Cursor stand-in exposing `.lastrowid` for INSERT ... RETURNING id."""
+
+    def __init__(self, lastrowid):
+        self.lastrowid = lastrowid
+        self.rowcount = 1
+
+    def fetchone(self):
+        return None
+
+    def fetchall(self):
+        return []
+
+
+def _to_pg_sql(sql, params):
+    """Translate SQLite-flavoured SQL to PostgreSQL: `?` -> `%s` and scalar
+    `MAX(0, x)` (SQLite) -> `GREATEST(0, x)` (PostgreSQL)."""
+    query = _PG_SCALAR_MAX_RE.sub("GREATEST(0,", sql)
+    placeholders = query.count("?")
+    param_count = 0 if params is None else len(params)
+    if placeholders != param_count:
+        raise ValueError(
+            f"SQL placeholder mismatch: {placeholders} '?' but {param_count} params"
+        )
+    if placeholders:
+        query = query.replace("%", "%%").replace("?", "%s")
+    return query
+
+
+class DBConn:
+    """Tiny compatibility layer over a psycopg3 connection.
+
+    - `with get_db() as conn:` commits on clean exit, rolls back on error and
+      always closes the connection.
+    - `conn.execute(sql, params)` accepts SQLite-style `?` placeholders and
+      returns dict-like rows (`row["col"]`).
+    - `INSERT INTO accounts ...` gets `RETURNING id` appended so `cur.lastrowid`
+      works like it does with sqlite3.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self._conn.commit()
+            else:
+                self._conn.rollback()
+        except Exception:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+        return False
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def execute(self, sql, params=()):
+        query = _to_pg_sql(sql, params)
+        cur = self._conn.cursor()
+        stripped = query.lstrip().upper()
+        if stripped.startswith("INSERT INTO ACCOUNTS") and "RETURNING" not in stripped:
+            returning_query = query.rstrip().rstrip(";") + " RETURNING id"
+            if params:
+                cur.execute(returning_query, tuple(params))
+            else:
+                cur.execute(returning_query)
+            row = cur.fetchone()
+            cur.close()
+            return _InsertResult(row["id"] if row else None)
+        if params:
+            cur.execute(query, tuple(params))
+        else:
+            cur.execute(query)
+        return cur
+
+
+PG_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS accounts (
+        id SERIAL PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        pw_hash TEXT NOT NULL,
+        pw_salt TEXT NOT NULL,
+        wins INTEGER NOT NULL DEFAULT 0,
+        hell_best INTEGER NOT NULL DEFAULT 0,
+        multi_wins INTEGER NOT NULL DEFAULT 0,
+        multi_losses INTEGER NOT NULL DEFAULT 0,
+        created_at DOUBLE PRECISION NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        created_at DOUBLE PRECISION NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rooms (
+        code TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        is_quick INTEGER NOT NULL DEFAULT 0,
+        p1_id INTEGER,
+        p1_name TEXT,
+        p1_char TEXT,
+        p1_ready INTEGER NOT NULL DEFAULT 0,
+        p1_state TEXT,
+        p1_seen DOUBLE PRECISION NOT NULL DEFAULT 0,
+        p2_id INTEGER,
+        p2_name TEXT,
+        p2_char TEXT,
+        p2_ready INTEGER NOT NULL DEFAULT 0,
+        p2_state TEXT,
+        p2_seen DOUBLE PRECISION NOT NULL DEFAULT 0,
+        select_deadline DOUBLE PRECISION NOT NULL DEFAULT 0,
+        vs_deadline DOUBLE PRECISION NOT NULL DEFAULT 0,
+        winner_side TEXT,
+        settled INTEGER NOT NULL DEFAULT 0,
+        seq INTEGER NOT NULL DEFAULT 0,
+        events TEXT NOT NULL DEFAULT '[]',
+        updated_at DOUBLE PRECISION NOT NULL
+    )
+    """,
+)
+
+
+def _connect():
+    if USE_PG:
+        if psycopg is None:
+            raise RuntimeError("DATABASE_URL is set but psycopg is not installed")
+        raw = psycopg.connect(
+            DATABASE_URL,
+            row_factory=dict_row,
+            connect_timeout=10,
+            prepare_threshold=None,  # pooler-safe: no server-side prepared statements
+        )
+        return DBConn(raw)
     conn = sqlite3.connect(DB_PATH, timeout=8.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -56,8 +246,15 @@ def get_db():
 
 
 def init_db():
+    if USE_PG:
+        with _connect() as conn:
+            # Guard against concurrent CREATE TABLE IF NOT EXISTS races between workers
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (810271,))
+            for stmt in PG_SCHEMA:
+                conn.execute(stmt)
+        return
     os.makedirs(DATA_DIR, exist_ok=True)
-    with get_db() as conn:
+    with _connect() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS accounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +302,36 @@ def init_db():
                 updated_at REAL NOT NULL
             )
         """)
+
+
+_db_ready = False
+_db_init_lock = threading.Lock()
+
+
+def ensure_db():
+    """Create tables on first use. If the import-time attempt failed (e.g. a
+    transient network hiccup reaching the database), retry on first request."""
+    global _db_ready
+    if _db_ready:
+        return
+    with _db_init_lock:
+        if _db_ready:
+            return
+        init_db()
+        _db_ready = True
+
+
+def get_db():
+    ensure_db()
+    return _connect()
+
+
+def _is_unique_violation(exc):
+    if isinstance(exc, sqlite3.IntegrityError):
+        return "UNIQUE" in str(exc).upper()
+    if psycopg is not None and isinstance(exc, psycopg.errors.UniqueViolation):
+        return True
+    return False
 
 
 def hash_password(password, salt=None):
@@ -281,7 +508,10 @@ def room_view(row, me_id, since_seq=0):
     }
 
 
-init_db()
+try:
+    ensure_db()
+except Exception as exc:  # don't crash worker boot on a transient DB blip
+    app.logger.warning("Database init failed at startup (%s); will retry on first request", exc)
 
 
 @app.get("/api/load")
@@ -292,7 +522,7 @@ def api_load():
 
 @app.get("/api/ping")
 def api_ping():
-    return jsonify(ok=True, online=True)
+    return jsonify(ok=True, online=True, db=("postgres" if USE_PG else "sqlite"))
 
 
 @app.post("/api/auth/register")
@@ -311,10 +541,20 @@ def api_register():
         exists = conn.execute("SELECT 1 FROM accounts WHERE username = ?", (username,)).fetchone()
         if exists:
             return jsonify(ok=False, error="이미 사용 중인 닉네임이에요."), 409
-        cur = conn.execute(
-            "INSERT INTO accounts (username, pw_hash, pw_salt, wins, hell_best, multi_wins, multi_losses, created_at) VALUES (?, ?, ?, 0, 0, 0, 0, ?)",
-            (username, pw_hash, salt, now),
-        )
+        try:
+            cur = conn.execute(
+                "INSERT INTO accounts (username, pw_hash, pw_salt, wins, hell_best, multi_wins, multi_losses, created_at) VALUES (?, ?, ?, 0, 0, 0, 0, ?)",
+                (username, pw_hash, salt, now),
+            )
+        except Exception as exc:
+            # Race-proof duplicate username handling (sqlite3.IntegrityError / psycopg UniqueViolation)
+            if _is_unique_violation(exc):
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                return jsonify(ok=False, error="이미 사용 중인 닉네임이에요."), 409
+            raise
         aid = cur.lastrowid
         conn.execute("INSERT INTO sessions (token, account_id, created_at) VALUES (?, ?, ?)", (token, aid, now))
         row = conn.execute("SELECT * FROM accounts WHERE id = ?", (aid,)).fetchone()
