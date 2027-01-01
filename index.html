@@ -3193,7 +3193,7 @@
       clashState.energy = Math.max(1, (clashState.energy || 1) - dt * 0.85);
       if (clashState.pos >= 96) resolveClash(true);
       else {
-        const push = difficulty === 'hell' ? (25 + Math.min(1, hellBrain.learn / 5.0) * 25) : difficulty === 'hard' ? 20 : difficulty === 'easy' ? 11 : 14;
+        const push = difficulty === 'hell' ? (38 + Math.min(1, hellBrain.learn / 5.0) * 42) : difficulty === 'hard' ? 24 : difficulty === 'easy' ? 11 : 14;
         clashState.pos = Math.max(0, Math.min(100, clashState.pos - push * dt));
         if (Math.random() < 0.92 * fxQ) { const pT = clashState.pos / 100; spawnBurst(player.x + (enemy.x - player.x) * pT, 1.45, player.z + (enemy.z - player.z) * pT, Math.random() < 0.5 ? '#ffe378' : '#fff', 2, 4.8, { life: 0.4, size: 0.14, drag: 1.5, grav: 1.5 }); }
         clashState.ringT = (clashState.ringT || 0) + dt;
